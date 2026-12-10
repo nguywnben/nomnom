@@ -9,7 +9,6 @@ process.env.VNPAY_HASH_SECRET = process.env.VNPAY_HASH_SECRET || 'test-hash-secr
 process.env.VNPAY_API_URL = process.env.VNPAY_API_URL || 'https://gateway.invalid/refund';
 
 const { default: pool } = await import('../db/pool.js');
-const { ensureWave5Schema } = await import('../lib/wave5Schema.js');
 const { signAccessToken } = await import('../lib/auth.js');
 const { creditMerchantForDeliveredOrder } = await import('../lib/merchantOrders.js');
 const { signPipeFields } = await import('../lib/vnpay.js');
@@ -71,7 +70,6 @@ async function seedOrder({ customerId, restaurantId, orderCode, status, paymentM
 }
 
 before(async () => {
-  await ensureWave5Schema(pool);
   const app = express();
   app.use(express.json());
   app.use('/api/v1/me', meRoutes);

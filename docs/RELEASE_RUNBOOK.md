@@ -42,12 +42,55 @@ Script chỉ chấp nhận file backup chuẩn trong `backups/`, tự tạo data
 Luôn khôi phục thử vào database tạm trước; không ghi đè database đang chạy khi chưa có
 backup mới và người phụ trách xác nhận.
 
-## 3. Migration
+## 3. Migration (pre-deploy, bắt buộc)
 
-Với database đã tồn tại, áp migration theo thứ tự trong `docs/README.md`. Các migration
-ngày 31/08 gồm idempotency checkout, ownership upload và đối soát tài chính demo.
-Migration đối soát tài chính chỉ tác động `order_code LIKE 'DEMO-%'`; rollback chính xác nằm
-tại `database/migrations/20260831_reconcile_demo_finance_rollback.sql`.
+Schema được quản lý bằng migration có phiên bản trong `database/migrations/`;
+server **không** tự chạy DDL khi khởi động. Trước khi deploy/restart ứng dụng
+(hoặc sau khi import `database/nomnom.sql` lên database mới), chạy từ thư mục
+`server`:
+
+```powershell
+npm run db:migrate
+npm run db:migrate:status
+```
+
+- Runner ghi các migration đã áp vào bảng `schema_migrations`
+  (`filename`, `checksum`, `applied_at`) và khóa bằng MySQL advisory lock
+  `GET_LOCK('nomnom_db_migrate:<database>', 30)` nên chạy lại lần hai là
+  no-op an toàn (chi tiết lock theo database ở gạch đầu dòng dưới).
+- Database có sẵn từ trước runner: lần chạy đầu tiên **baseline** (ghi nhận,
+  không thực thi lại) các file trước `20261211_boot_ddl_catchup.sql` vì
+  `database/nomnom.sql` đã phản ánh chúng; file catch-up và mọi file mới hơn
+  được thực thi thật. Migration mới phải viết idempotent (DDL có guard).
+- `db:migrate:status` liệt kê applied/pending và cảnh báo checksum drift nếu
+  file đã áp bị sửa sau khi áp; status thoát mã khác 0 khi có drift (để CI bắt
+  lỗi). `db:migrate --strict` cũng dừng khi có drift; mặc định migrate chỉ
+  cảnh báo rồi chạy tiếp.
+- Lock có phạm vi theo database (`nomnom_db_migrate:<database>`), nên nhiều
+  database trên cùng một MySQL instance không chặn nhau. Lock chờ tối đa
+  30 giây; migrator chạy đồng thời thứ hai sẽ lỗi và dừng thay vì xếp hàng —
+  an toàn, chỉ cần chạy lại sau khi lần chạy đầu kết thúc.
+- Quyền tối thiểu: vì server không còn chạy DDL khi khởi động, tài khoản app
+  production chỉ cần quyền DML trên schema ứng dụng; cấp quyền DDL
+  (`ALTER`, `CREATE`, `DROP`, `CREATE ROUTINE`) cho tài khoản migrator riêng
+  chỉ dùng khi chạy `db:migrate`.
+- Chỉ chạy migration qua `npm run db:migrate`; **không** pipe file vào
+  `mysql` CLI. Migration catch-up dùng `CREATE PROCEDURE` guard (cần quyền
+  `CREATE ROUTINE`, không hỗ trợ trên TiDB — với TiDB phải chạy migration
+  dạng guard bằng JS trên MySQL 8.4). Demo reset tự chạy lại migrator sau khi
+  nạp seed nên luôn kết thúc ở trạng thái đã migrate.
+- Khi tái sinh `database/nomnom.sql` từ database đã migrate (Slice 9): phải
+  kèm bảng `schema_migrations` **và các dòng của nó**, trừ khi mọi migration
+  đã idempotent — các file trước runner chưa idempotent và dựa vào baseline.
+- `schema_migrations` do runner sở hữu: không sửa tay/xóa dòng trong bảng này
+  ở thao tác thường lệ. (Nếu dòng của file trước runner bị xóa sau khi
+  catch-up đã ghi, runner sẽ baseline lại file đó thay vì thực thi — nhưng
+  sửa tay vẫn gây drift checksum và mất dấu vết vận hành.)
+- File `*_rollback.sql` là script rollback thủ công, không được runner tự áp.
+  Migration đối soát tài chính chỉ tác động `order_code LIKE 'DEMO-%'`;
+  rollback nằm tại `database/migrations/20260831_reconcile_demo_finance_rollback.sql`.
+- Nếu server khởi động mà thiếu schema, tiến trình dừng ngay với danh sách
+  đối tượng thiếu và nhắc chạy `npm run db:migrate` (không tự sửa DDL).
 
 ## 4. Quality gate bắt buộc
 

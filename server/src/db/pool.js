@@ -49,6 +49,11 @@ function resolveConfig() {
     process.env.MYSQLDATABASE?.trim() || process.env.DB_NAME?.trim();
 
   const mode = process.env.MYSQLHOST ? 'MYSQL* (Railway reference)' : 'DB_*';
+  // TLS parity with the MYSQL_URL branch and db/connectionConfig.js.
+  const ssl =
+    host?.includes('tidbcloud.com') || process.env.MYSQL_SSL === 'true'
+      ? { minVersion: 'TLSv1.2', rejectUnauthorized: true }
+      : undefined;
 
   return {
     mode,
@@ -61,6 +66,7 @@ function resolveConfig() {
       waitForConnections: true,
       connectionLimit: 10,
       charset: 'utf8mb4',
+      ...(ssl ? { ssl } : {}),
     },
     user,
     host,

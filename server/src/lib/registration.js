@@ -6,26 +6,9 @@ import { sendRegisterOtpEmail } from './mail.js';
 const OTP_TTL_MINUTES = 10;
 const PENDING_TTL_MINUTES = 30;
 
-let tableReady = false;
-
-export async function ensureRegistrationPendingTable() {
-  if (tableReady) return;
-  await pool.query(`
-    CREATE TABLE IF NOT EXISTS registration_pending (
-      email         VARCHAR(160) NOT NULL,
-      full_name     VARCHAR(120) NOT NULL,
-      password_hash VARCHAR(255) NOT NULL,
-      avatar_url    VARCHAR(500) NOT NULL,
-      expires_at    DATETIME NOT NULL,
-      created_at    DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
-      PRIMARY KEY (email)
-    ) ENGINE=InnoDB
-  `);
-  tableReady = true;
-}
-
+// registration_pending is owned by database/migrations/ (Slice 7): the
+// server issues no DDL. Run `npm run db:migrate` before starting.
 export async function savePendingRegistration({ email, fullName, password }) {
-  await ensureRegistrationPendingTable();
   const passwordHash = await bcrypt.hash(password, 10);
   const avatarUrl = `https://api.dicebear.com/9.x/avataaars/svg?seed=${encodeURIComponent(fullName)}&radius=50`;
 
@@ -99,7 +82,6 @@ export async function getValidRegisterOtp(email, code) {
 }
 
 export async function loadPendingRegistration(email) {
-  await ensureRegistrationPendingTable();
   const [rows] = await pool.query(
     `SELECT email, full_name, password_hash, avatar_url, expires_at
      FROM registration_pending WHERE email = ? LIMIT 1`,
