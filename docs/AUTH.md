@@ -14,7 +14,7 @@
 | **OTP** | 6 chữ số random, hash bcrypt lưu `otp_codes`, gửi email |
 | **Reset token** | JWT riêng (15 phút), sau khi OTP quên MK đúng |
 
-**Client lưu token:** access token chỉ trong bộ nhớ (JS variable). Refresh token chỉ nằm trong cookie `HttpOnly; Secure; SameSite` phía server — không bao giờ vào JSON hay Web Storage. `localStorage` chỉ giữ cờ ưu tiên ghi nhớ đăng nhập (`nomnom_remember_login`).
+**Client lưu token:** access token chỉ trong bộ nhớ (JS variable). Refresh token chỉ nằm trong cookie `HttpOnly` phía server (kèm `SameSite`, và `Secure` khi production/HTTPS) — không bao giờ vào JSON hay Web Storage. `localStorage` chỉ giữ cờ ưu tiên ghi nhớ đăng nhập (`nomnom_remember_login`).
 
 **File chính**
 
@@ -89,7 +89,7 @@
 1. Tìm `users` theo email, `status = active`
 2. `bcrypt.compare` mật khẩu
 3. `INSERT refresh_tokens` (hạn: **30 ngày** nếu ghi nhớ, **1 ngày** nếu không; cột `is_remembered` giữ lựa chọn qua mỗi lần rotate)
-4. Set cookie `nomnom_refresh` (`HttpOnly`, `Path=/api/v1/auth`) + cookie CSRF `nomnom_csrf` (JS đọc được); trả access + `user` (kèm `roles`) — **không** trả refresh token trong JSON
+4. Set cookie `nomnom_refresh` (`HttpOnly`, `Path=/api/v1/auth`) + cookie CSRF `nomnom_csrf`; trả access + `csrfToken` + `user` (kèm `roles`) — **không** trả refresh token trong JSON. Client giữ `csrfToken` trong bộ nhớ; cùng host thì đọc được từ cookie, cross-host (web/API khác host) thì lấy từ JSON này hoặc `GET /auth/csrf` vì cookie CSRF là host-only của API
 
 **Ghi nhớ đăng nhập**
 
@@ -152,7 +152,7 @@ Thuộc tính cookie: `SameSite` qua `COOKIE_SAMESITE` (`lax` mặc định; `no
 
 **Chống CSRF:** double-submit (cookie `nomnom_csrf` khớp header `X-CSRF-Token`) cộng kiểm tra `Origin` thuộc allowlist `CORS_ORIGIN` trên refresh/logout. Thiếu/sai token hoặc `Origin` lạ → `403`.
 
-**Replay detection:** trình diện refresh token đã bị revoke (đã rotate) → `401` và thu hồi **mọi** phiên của user đó.
+**Replay detection:** trình diện refresh token đã bị revoke (đã rotate) → `401`. Nếu lần revoke nằm trong ~30 giây gần nhất (thường là tab thứ hai đang refresh cùng lúc) thì chỉ trả `401` trơn để phiên successor không bị ảnh hưởng; lâu hơn thì coi như lộ token và thu hồi **mọi** phiên của user đó.
 
 **Client:** `apiFetch` gặp 401 → gọi refresh (cookie tự gửi kèm, `credentials: include`) → gửi lại request. Access token luôn từ bộ nhớ.
 

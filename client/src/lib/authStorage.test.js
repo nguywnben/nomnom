@@ -26,6 +26,7 @@ const {
   parseCookieValue,
   purgeLegacyTokens,
   saveTokens,
+  setCsrfToken,
   setRememberLoginPref,
 } = await import('./authStorage.js');
 
@@ -59,6 +60,24 @@ test('parseCookieValue and getCsrfToken read the double-submit cookie', () => {
   assert.equal(parseCookieValue('a=1', 'nomnom_csrf'), null);
   assert.equal(parseCookieValue('', 'nomnom_csrf'), null);
   assert.equal(getCsrfToken(), 'csrf-999');
+});
+
+test('CSRF token lives in memory when the cookie is not readable (cross-host)', () => {
+  const originalCookie = document.cookie;
+  try {
+    // Cross-host deployment: the API host-only cookie never appears here.
+    document.cookie = '';
+    assert.equal(getCsrfToken(), null);
+    setCsrfToken('mem-csrf');
+    assert.equal(getCsrfToken(), 'mem-csrf');
+    saveTokens('access-x', { csrfToken: 'mem-csrf-2' });
+    assert.equal(getCsrfToken(), 'mem-csrf-2');
+    clearTokens();
+    assert.equal(getCsrfToken(), null, 'logout clears the in-memory CSRF token');
+  } finally {
+    document.cookie = originalCookie;
+    clearTokens();
+  }
 });
 
 test('remember-me preference persists as a plain UI flag', () => {

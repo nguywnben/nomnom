@@ -6,6 +6,10 @@ const KEY_REMEMBER_PREF = 'nomnom_remember_login';
 export const CSRF_COOKIE_NAME = 'nomnom_csrf';
 
 let memoryAccessToken = null;
+// CSRF token giữ trong bộ nhớ: cookie nomnom_csrf là host-only của API host nên
+// cross-host (Vercel→Railway) document.cookie không đọc được. Server trả token
+// trong JSON login/refresh và qua GET /auth/csrf để client lưu tại đây.
+let memoryCsrfToken = null;
 
 function hasStorage(storage) {
   return typeof storage !== 'undefined' && storage !== null;
@@ -47,14 +51,20 @@ export function purgeLegacyTokens() {
  * @param {string} accessToken
  * @param {{ remember?: boolean }} [opts]
  */
-export function saveTokens(accessToken, { remember = true } = {}) {
+export function saveTokens(accessToken, { remember = true, csrfToken } = {}) {
   purgeLegacyTokens();
   setRememberLoginPref(remember);
   memoryAccessToken = accessToken ?? null;
+  if (csrfToken) memoryCsrfToken = csrfToken;
+}
+
+export function setCsrfToken(csrfToken) {
+  memoryCsrfToken = csrfToken ?? null;
 }
 
 export function clearTokens() {
   memoryAccessToken = null;
+  memoryCsrfToken = null;
   purgeLegacyTokens();
 }
 
@@ -75,13 +85,9 @@ export function parseCookieValue(cookieString, name) {
   return null;
 }
 
-/** CSRF token (double-submit) đọc từ cookie không HttpOnly. */
+/** CSRF token (double-submit): ưu tiên bộ nhớ, fallback cookie cùng-host. */
 export function getCsrfToken() {
+  if (memoryCsrfToken) return memoryCsrfToken;
   if (typeof document === 'undefined') return null;
   return parseCookieValue(document.cookie, CSRF_COOKIE_NAME);
-}
-
-/** Còn phiên không: access token trong bộ nhớ hoặc CSRF cookie từ lần login trước. */
-export function hasStoredSession() {
-  return Boolean(memoryAccessToken || getCsrfToken());
 }

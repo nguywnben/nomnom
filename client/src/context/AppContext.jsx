@@ -954,7 +954,7 @@ export function AppProvider({ children }) {
 
   const login = useCallback(async (email, password, { remember = true } = {}) => {
     const data = await loginApi(email, password, remember);
-    saveTokens(data.accessToken, { remember });
+    saveTokens(data.accessToken, { remember, csrfToken: data.csrfToken });
     setUser(data.user);
     setRole(data.user.primaryRole);
     return data.user;
@@ -966,7 +966,7 @@ export function AppProvider({ children }) {
 
   const completeRegistration = useCallback(async (email, code) => {
     const data = await registerVerifyApi({ email, code });
-    saveTokens(data.accessToken);
+    saveTokens(data.accessToken, { csrfToken: data.csrfToken });
     setUser(data.user);
     setRole('customer');
     return data.user;
