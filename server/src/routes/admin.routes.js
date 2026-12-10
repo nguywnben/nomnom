@@ -1515,144 +1515,10 @@ router.post('/orders/:id/cancel', async (req, res, next) => {
     return res.status(400).json({ error: 'Invalid order ID.' });
   }
 
-  const connection = await pool.getConnection();
-  try {
-    await connection.beginTransaction();
-    const [orders] = await connection.query(
-      'SELECT * FROM orders WHERE id = ? FOR UPDATE',
-      [orderId],
-    );
-    const order = orders[0];
-    if (!order) {
-      await connection.rollback();
-      return res.status(404).json({ error: 'Order not found.' });
-    }
-    if (!['placed', 'accepted', 'preparing', 'ready_for_pickup'].includes(order.status)) {
-      await connection.rollback();
-      return res.status(409).json({ error: 'Chỉ có thể hủy đơn đang chờ quán xử lý hoặc đang chuẩn bị.' });
-    }
+  const CANCELLABLE = ['placed', 'accepted', 'preparing', 'ready_for_pickup'];
+  const NOT_CANCELLABLE_MSG = 'Chỉ có thể hủy đơn đang chờ quán xử lý hoặc đang chuẩn bị.';
 
-    let paymentStatus = order.payment_status;
-    let refundResponse = null;
-    if (order.payment_status === 'paid') {
-      if (order.payment_method !== 'vnpay') {
-        await connection.rollback();
-        return res.status(409).json({ error: 'Đơn hàng thanh toán ngoài VNPay cần quy trình hoàn tiền thủ công.' });
-      }
-
-      const refundConfig = {
-        tmnCode: process.env.VNPAY_TMN_CODE,
-        secret: process.env.VNPAY_HASH_SECRET,
-        apiUrl: process.env.VNPAY_API_URL,
-      };
-      const missing = Object.entries(refundConfig)
-        .filter(([, value]) => !value)
-        .map(([key]) => key);
-      if (missing.length) {
-        await connection.rollback();
-        return res.status(503).json({ error: 'Hệ thống chưa cấu hình cổng hoàn tiền VNPay.', missing });
-      }
-
-      const [paymentRows] = await connection.query(
-        "SELECT * FROM payments WHERE order_id = ? AND method = 'vnpay' AND status = 'succeeded' ORDER BY paid_at DESC, id DESC LIMIT 1 FOR UPDATE",
-        [order.id],
-      );
-      const payment = paymentRows[0];
-      if (!payment) {
-        await connection.rollback();
-        return res.status(409).json({ error: 'Không tìm thấy giao dịch VNPay thành công cho đơn hàng này.' });
-      }
-
-      const [activeRefundRows] = await connection.query(
-        "SELECT * FROM payment_refunds WHERE payment_id = ? AND status IN ('initiated', 'succeeded') ORDER BY id DESC LIMIT 1 FOR UPDATE",
-        [payment.id],
-      );
-      if (activeRefundRows.length) {
-        await connection.rollback();
-        return res.status(409).json({
-          error: activeRefundRows[0].status === 'succeeded'
-            ? 'Giao dịch này đã được hoàn tiền trước đó.'
-            : 'Yêu cầu hoàn tiền đang được xử lý.',
-        });
-      }
-
-      const requestId = ('RF-' + order.order_code + '-' + Date.now()).slice(0, 120);
-      const [refundResult] = await connection.query(
-        "INSERT INTO payment_refunds (payment_id, order_id, request_id, amount, status) VALUES (?, ?, ?, ?, 'initiated')",
-        [payment.id, order.id, requestId, order.total_amount],
-      );
-      const payload = buildRefundPayload({
-        secret: refundConfig.secret,
-        tmnCode: refundConfig.tmnCode,
-        requestId,
-        txnRef: payment.gateway_reference || order.order_code,
-        amount: order.total_amount,
-        transactionNo: payment.gateway_txn_id,
-        transactionDate: formatVnpayDate(new Date(payment.gateway_created_at || payment.paid_at || payment.created_at)),
-        createBy: req.auth.userId,
-        ipAddress: String(req.headers['x-forwarded-for'] || req.socket.remoteAddress || '127.0.0.1')
-          .split(',')[0].trim().replace(/^::ffff:/, ''),
-        orderInfo: 'Hoan tien don hang ' + order.order_code,
-      });
-
-      let refundOutcome;
-      try {
-        const gatewayResult = await fetch(refundConfig.apiUrl, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify(payload),
-          signal: AbortSignal.timeout(10000),
-        });
-        const rawText = await gatewayResult.text();
-        try {
-          refundResponse = JSON.parse(rawText);
-        } catch {
-          refundResponse = { rawText: rawText.slice(0, 2000) };
-        }
-        refundOutcome = classifyRefundGatewayResult({
-          httpOk: gatewayResult.ok,
-          signatureValid: verifyRefundResponse(refundResponse, refundConfig.secret),
-          response: refundResponse,
-        });
-      } catch (error) {
-        refundOutcome = classifyRefundTransportError(error);
-        refundResponse = { error: refundOutcome.reason };
-      }
-
-      if (refundOutcome.status === 'initiated') {
-        await connection.query(
-          'UPDATE payment_refunds SET failure_reason = ?, raw_response = ? WHERE id = ?',
-          [refundOutcome.reason.slice(0, 500), JSON.stringify(refundResponse), refundResult.insertId],
-        );
-        await connection.commit();
-        return res.status(202).json({
-          error: 'Kết quả hoàn tiền chưa chắc chắn. Đơn hàng chưa bị hủy và đang chờ đối soát.',
-          code: 'REFUND_RECONCILIATION_REQUIRED',
-          refund: { status: 'initiated', requestId },
-          reason: refundOutcome.reason,
-        });
-      }
-
-      if (refundOutcome.status === 'failed') {
-        await connection.query(
-          "UPDATE payment_refunds SET status = 'failed', failure_reason = ?, raw_response = ?, completed_at = NOW() WHERE id = ?",
-          [refundOutcome.reason.slice(0, 500), JSON.stringify(refundResponse), refundResult.insertId],
-        );
-        await connection.commit();
-        return res.status(502).json({
-          error: 'Cổng thanh toán từ chối hoàn tiền. Đơn hàng chưa bị hủy.',
-          code: 'REFUND_REJECTED',
-          reason: refundOutcome.reason,
-        });
-      }
-
-      await connection.query(
-        "UPDATE payment_refunds SET status = 'succeeded', gateway_txn_id = ?, raw_response = ?, completed_at = NOW() WHERE id = ?",
-        [refundOutcome.transactionNo, JSON.stringify(refundResponse), refundResult.insertId],
-      );
-      paymentStatus = 'refunded';
-    }
-
+  async function applyAdminCancel(connection, order, paymentStatus) {
     await connection.query(
       "UPDATE orders SET status = 'cancelled', cancelled_by_role = 'admin', cancel_reason = ?, cancelled_at = NOW(), payment_status = ? WHERE id = ?",
       [reason, paymentStatus, order.id],
@@ -1677,7 +1543,6 @@ router.post('/orders/:id/cancel', async (req, res, next) => {
         `Đơn hàng ${order.order_code} đã bị quản trị viên hủy. Lý do: ${reason}`,
       ],
     );
-
     const [restaurantRows] = await connection.query(
       'SELECT owner_user_id, name FROM restaurants WHERE id = ? LIMIT 1',
       [order.restaurant_id],
@@ -1692,7 +1557,6 @@ router.post('/orders/:id/cancel', async (req, res, next) => {
         ],
       );
     }
-
     await logAudit(connection, {
       adminId: req.auth.userId,
       action: 'huy_don_hang',
@@ -1706,24 +1570,287 @@ router.post('/orders/:id/cancel', async (req, res, next) => {
         tongTien: Number(order.total_amount),
       },
     });
+  }
 
-    await connection.commit();
-    const [updatedOrders] = await pool.query(
-      'SELECT * FROM orders WHERE id = ? LIMIT 1',
-      [order.id],
-    );
+  try {
+    const [existingRows] = await pool.query('SELECT * FROM orders WHERE id = ? LIMIT 1', [orderId]);
+    const existingOrder = existingRows[0];
+    if (!existingOrder) {
+      return res.status(404).json({ error: 'Order not found.' });
+    }
+    if (!CANCELLABLE.includes(existingOrder.status)) {
+      return res.status(409).json({ error: NOT_CANCELLABLE_MSG });
+    }
+
+    // Unpaid orders cancel in one short transaction; no external call involved.
+    if (existingOrder.payment_status !== 'paid') {
+      const connection = await pool.getConnection();
+      try {
+        await connection.beginTransaction();
+        const [orders] = await connection.query('SELECT * FROM orders WHERE id = ? FOR UPDATE', [orderId]);
+        const order = orders[0];
+        if (!order) {
+          await connection.rollback();
+          return res.status(404).json({ error: 'Order not found.' });
+        }
+        if (!CANCELLABLE.includes(order.status)) {
+          await connection.rollback();
+          return res.status(409).json({ error: NOT_CANCELLABLE_MSG });
+        }
+        if (order.payment_status === 'paid') {
+          await connection.rollback();
+          return res.status(409).json({ error: 'Đơn hàng vừa được thanh toán. Vui lòng thử lại để hoàn tiền qua VNPay.' });
+        }
+        await applyAdminCancel(connection, order, order.payment_status);
+        await connection.commit();
+      } catch (error) {
+        await connection.rollback();
+        throw error;
+      } finally {
+        connection.release();
+      }
+      const [updatedOrders] = await pool.query('SELECT * FROM orders WHERE id = ? LIMIT 1', [orderId]);
+      return res.json({ ok: true, order: updatedOrders[0], refund: null });
+    }
+
+    if (existingOrder.payment_method !== 'vnpay') {
+      return res.status(409).json({ error: 'Đơn hàng thanh toán ngoài VNPay cần quy trình hoàn tiền thủ công.' });
+    }
+
+    const refundConfig = {
+      tmnCode: process.env.VNPAY_TMN_CODE,
+      secret: process.env.VNPAY_HASH_SECRET,
+      apiUrl: process.env.VNPAY_API_URL,
+    };
+    const missing = Object.entries(refundConfig)
+      .filter(([, value]) => !value)
+      .map(([key]) => key);
+    if (missing.length) {
+      return res.status(503).json({ error: 'Hệ thống chưa cấu hình cổng hoàn tiền VNPay.', missing });
+    }
+
+    // Phase 1 (short transaction): lock order/payment, verify no active
+    // refund, insert the 'initiated' refund row, COMMIT. No connection or
+    // row lock is held across the external VNPay HTTP call below; if the
+    // process dies mid-flight the committed 'initiated' row is exactly what
+    // the QueryDR reconciliation slice (PAND-17) picks up.
+    let refundId;
+    let requestId;
+    let paymentSnapshot;
+    let orderSnapshot;
+    const phase1 = await pool.getConnection();
+    try {
+      await phase1.beginTransaction();
+      const [orders] = await phase1.query('SELECT * FROM orders WHERE id = ? FOR UPDATE', [orderId]);
+      const order = orders[0];
+      if (!order) {
+        await phase1.rollback();
+        return res.status(404).json({ error: 'Order not found.' });
+      }
+      if (!CANCELLABLE.includes(order.status)) {
+        await phase1.rollback();
+        return res.status(409).json({ error: NOT_CANCELLABLE_MSG });
+      }
+      if (order.payment_status !== 'paid') {
+        await phase1.rollback();
+        return res.status(409).json({ error: 'Đơn hàng không còn ở trạng thái chờ hoàn tiền. Vui lòng tải lại trang.' });
+      }
+
+      const [paymentRows] = await phase1.query(
+        "SELECT * FROM payments WHERE order_id = ? AND method = 'vnpay' AND status = 'succeeded' ORDER BY paid_at DESC, id DESC LIMIT 1 FOR UPDATE",
+        [order.id],
+      );
+      const payment = paymentRows[0];
+      if (!payment) {
+        await phase1.rollback();
+        return res.status(409).json({ error: 'Không tìm thấy giao dịch VNPay thành công cho đơn hàng này.' });
+      }
+
+      const [activeRefundRows] = await phase1.query(
+        "SELECT * FROM payment_refunds WHERE payment_id = ? AND status IN ('initiated', 'succeeded') ORDER BY id DESC LIMIT 1 FOR UPDATE",
+        [payment.id],
+      );
+      if (activeRefundRows.length) {
+        await phase1.rollback();
+        return res.status(409).json({
+          error: activeRefundRows[0].status === 'succeeded'
+            ? 'Giao dịch này đã được hoàn tiền trước đó.'
+            : 'Yêu cầu hoàn tiền đang được xử lý.',
+        });
+      }
+
+      requestId = ('RF-' + order.order_code + '-' + Date.now()).slice(0, 120);
+      const [refundResult] = await phase1.query(
+        "INSERT INTO payment_refunds (payment_id, order_id, request_id, amount, status) VALUES (?, ?, ?, ?, 'initiated')",
+        [payment.id, order.id, requestId, order.total_amount],
+      );
+      refundId = refundResult.insertId;
+      paymentSnapshot = { ...payment };
+      orderSnapshot = { ...order };
+      await phase1.commit();
+    } catch (error) {
+      await phase1.rollback();
+      throw error;
+    } finally {
+      phase1.release();
+    }
+
+    // Phase 2a (no transaction open): call VNPay outside any DB lock.
+    const payload = buildRefundPayload({
+      secret: refundConfig.secret,
+      tmnCode: refundConfig.tmnCode,
+      requestId,
+      txnRef: paymentSnapshot.gateway_reference || orderSnapshot.order_code,
+      amount: orderSnapshot.total_amount,
+      transactionNo: paymentSnapshot.gateway_txn_id,
+      transactionDate: formatVnpayDate(new Date(paymentSnapshot.gateway_created_at || paymentSnapshot.paid_at || paymentSnapshot.created_at)),
+      createBy: req.auth.userId,
+      ipAddress: String(req.headers['x-forwarded-for'] || req.socket.remoteAddress || '127.0.0.1')
+        .split(',')[0].trim().replace(/^::ffff:/, ''),
+      orderInfo: 'Hoan tien don hang ' + orderSnapshot.order_code,
+    });
+
+    let refundResponse = null;
+    let refundOutcome;
+    try {
+      const gatewayResult = await fetch(refundConfig.apiUrl, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+        signal: AbortSignal.timeout(10000),
+      });
+      const rawText = await gatewayResult.text();
+      try {
+        refundResponse = JSON.parse(rawText);
+      } catch {
+        refundResponse = { rawText: rawText.slice(0, 2000) };
+      }
+      refundOutcome = classifyRefundGatewayResult({
+        httpOk: gatewayResult.ok,
+        signatureValid: verifyRefundResponse(refundResponse, refundConfig.secret),
+        response: refundResponse,
+      });
+    } catch (error) {
+      refundOutcome = classifyRefundTransportError(error);
+      refundResponse = { error: refundOutcome.reason };
+    }
+
+    // Phase 2b (short transaction): finalize the refund outcome.
+    const phase2 = await pool.getConnection();
+    try {
+      await phase2.beginTransaction();
+      // Lock order before the refund row, matching phase 1's order→payment→
+      // refunds order, so concurrent admin attempts cannot deadlock.
+      const [orders] = await phase2.query('SELECT * FROM orders WHERE id = ? FOR UPDATE', [orderId]);
+      const order = orders[0];
+      const [refundRows] = await phase2.query(
+        'SELECT * FROM payment_refunds WHERE id = ? FOR UPDATE',
+        [refundId],
+      );
+      const refundRow = refundRows[0];
+      if (!refundRow || !order) {
+        await phase2.rollback();
+        return res.status(409).json({ error: 'Không tìm thấy yêu cầu hoàn tiền. Vui lòng tải lại trang.' });
+      }
+
+      if (refundOutcome.status === 'initiated') {
+        await phase2.query(
+          'UPDATE payment_refunds SET failure_reason = ?, raw_response = ? WHERE id = ?',
+          [refundOutcome.reason.slice(0, 500), JSON.stringify(refundResponse), refundId],
+        );
+        await phase2.commit();
+        return res.status(202).json({
+          error: 'Kết quả hoàn tiền chưa chắc chắn. Đơn hàng chưa bị hủy và đang chờ đối soát.',
+          code: 'REFUND_RECONCILIATION_REQUIRED',
+          refund: { status: 'initiated', requestId },
+          reason: refundOutcome.reason,
+        });
+      }
+
+      if (refundOutcome.status === 'failed') {
+        await phase2.query(
+          "UPDATE payment_refunds SET status = 'failed', failure_reason = ?, raw_response = ?, completed_at = NOW() WHERE id = ?",
+          [refundOutcome.reason.slice(0, 500), JSON.stringify(refundResponse), refundId],
+        );
+        await phase2.commit();
+        return res.status(502).json({
+          error: 'Cổng thanh toán từ chối hoàn tiền. Đơn hàng chưa bị hủy.',
+          code: 'REFUND_REJECTED',
+          reason: refundOutcome.reason,
+        });
+      }
+
+      await phase2.query(
+        "UPDATE payment_refunds SET status = 'succeeded', gateway_txn_id = ?, raw_response = ?, completed_at = NOW() WHERE id = ?",
+        [refundOutcome.transactionNo, JSON.stringify(refundResponse), refundId],
+      );
+
+      if (order.status === 'cancelled') {
+        // Refund landed after another actor cancelled the order; record the
+        // refund truthfully without duplicating cancel side-effects.
+        await phase2.query(
+          "UPDATE orders SET payment_status = 'refunded' WHERE id = ?",
+          [order.id],
+        );
+        await logAudit(phase2, {
+          adminId: req.auth.userId,
+          action: 'hoan_tien_khi_don_da_xu_ly',
+          targetType: 'order',
+          targetId: order.id,
+          metadata: {
+            maDonHang: order.order_code,
+            trangThaiDon: order.status,
+            maGiaoDichHoanTien: refundOutcome.transactionNo,
+          },
+        });
+        await phase2.commit();
+        return res.json({
+          ok: true,
+          order,
+          refund: { status: 'succeeded', transactionNo: refundResponse.vnp_TransactionNo || null },
+        });
+      }
+      if (!CANCELLABLE.includes(order.status)) {
+        await phase2.query(
+          "UPDATE orders SET payment_status = 'refunded' WHERE id = ?",
+          [order.id],
+        );
+        await logAudit(phase2, {
+          adminId: req.auth.userId,
+          action: 'hoan_tien_khi_don_da_xu_ly',
+          targetType: 'order',
+          targetId: order.id,
+          metadata: {
+            maDonHang: order.order_code,
+            trangThaiDon: order.status,
+            maGiaoDichHoanTien: refundOutcome.transactionNo,
+          },
+        });
+        await phase2.commit();
+        return res.status(409).json({
+          error: 'Hoàn tiền đã thành công nhưng đơn hàng không còn hủy được. Vui lòng kiểm tra lại đơn hàng.',
+          code: 'REFUND_SUCCEEDED_ORDER_NOT_CANCELLABLE',
+          refund: { status: 'succeeded', transactionNo: refundResponse.vnp_TransactionNo || null },
+        });
+      }
+
+      await applyAdminCancel(phase2, order, 'refunded');
+      await phase2.commit();
+    } catch (error) {
+      await phase2.rollback();
+      throw error;
+    } finally {
+      phase2.release();
+    }
+
+    const [updatedOrders] = await pool.query('SELECT * FROM orders WHERE id = ? LIMIT 1', [orderId]);
     return res.json({
       ok: true,
       order: updatedOrders[0],
-      refund: refundResponse
-        ? { status: 'succeeded', transactionNo: refundResponse.vnp_TransactionNo || null }
-        : null,
+      refund: { status: 'succeeded', transactionNo: refundResponse.vnp_TransactionNo || null },
     });
   } catch (error) {
-    await connection.rollback();
     return next(error);
-  } finally {
-    connection.release();
   }
 });
 

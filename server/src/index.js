@@ -609,13 +609,54 @@ async function ensureUploadOwnershipSchema() {
 async function ensureDeliveryNotificationType() {
   const [columns] = await pool.query("SHOW COLUMNS FROM notifications LIKE 'type'");
   const type = String(columns[0]?.Type ?? '');
-  if (!type.includes("'order_delivering'")) {
+  if (!type.includes("'order_delivering'") || !type.includes("'late_payment_requires_refund'")) {
     await pool.query(`ALTER TABLE notifications MODIFY COLUMN type ENUM(
       'order_placed', 'order_accepted', 'order_ready', 'order_picked_up', 'order_delivering',
       'order_delivered', 'order_cancelled', 'payment_succeeded', 'payment_failed',
-      'payout_status', 'kyc_status', 'system'
+      'payout_status', 'kyc_status', 'system', 'late_payment_requires_refund'
     ) NOT NULL`);
-    console.log('[DB] Bổ sung loại thông báo order_delivering');
+    console.log('[DB] Bổ sung loại thông báo order_delivering / late_payment_requires_refund');
+  }
+}
+
+const WALLET_TX_DEDUPE_HINT = 'Run the dedupe + ALTER in database/migrations/20261210_payment_concurrency.sql (pre-deploy step) before starting the server.';
+
+async function ensureWalletTxReferenceUnique() {
+  const [rows] = await pool.query(
+    "SHOW INDEX FROM wallet_transactions WHERE Key_name = 'uq_wallet_tx_reference'",
+  );
+  if (rows.length) return;
+
+  // Pre-flight: adding the unique key fails outright on duplicate groups.
+  // Detect them first so a long-lived DB that skipped the migration gets an
+  // actionable boot error instead of a raw ER_DUP_ENTRY from ALTER.
+  const [[dupes]] = await pool.query(
+    `SELECT COUNT(*) AS groups_count FROM (
+       SELECT 1 FROM wallet_transactions
+       WHERE reference_type IS NOT NULL AND reference_id IS NOT NULL
+       GROUP BY wallet_id, reference_type, reference_id, tx_type
+       HAVING COUNT(*) > 1
+     ) duplicate_groups`,
+  );
+  if (Number(dupes?.groups_count ?? 0) > 0) {
+    throw new Error(
+      `[DB] wallet_transactions has ${dupes.groups_count} duplicate (wallet_id, reference_type, reference_id, tx_type) group(s); `
+      + `cannot add uq_wallet_tx_reference. ${WALLET_TX_DEDUPE_HINT}`,
+    );
+  }
+
+  console.log('[DB] Thêm unique key uq_wallet_tx_reference cho wallet_transactions');
+  try {
+    await pool.query(
+      'ALTER TABLE wallet_transactions ADD UNIQUE KEY uq_wallet_tx_reference (wallet_id, reference_type, reference_id, tx_type)',
+    );
+  } catch (error) {
+    // A concurrent boot may have added the key between SHOW INDEX and ALTER.
+    if (error?.code === 'ER_DUP_KEYNAME' || error?.errno === 1061) return;
+    if (error?.code === 'ER_DUP_ENTRY') {
+      throw new Error(`[DB] Duplicate wallet_transactions rows appeared while adding uq_wallet_tx_reference. ${WALLET_TX_DEDUPE_HINT}`, { cause: error });
+    }
+    throw error;
   }
 }
 
@@ -678,6 +719,7 @@ async function start() {
     await ensureCheckoutIdempotencySchema();
     await ensureUploadOwnershipSchema();
     await ensureDeliveryNotificationType();
+    await ensureWalletTxReferenceUnique();
     await ensureSuspensionColumn();
     await ensureSuspensionReasonColumn();
     await ensureVoucherSchema();

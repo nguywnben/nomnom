@@ -461,7 +461,7 @@ DROP TABLE IF EXISTS `notifications`;
 CREATE TABLE `notifications` (
   `id` bigint unsigned NOT NULL AUTO_INCREMENT,
   `user_id` bigint unsigned NOT NULL,
-  `type` enum('order_placed','order_accepted','order_ready','order_picked_up','order_delivered','order_cancelled','payment_succeeded','payment_failed','payout_status','kyc_status','system') CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci NOT NULL,
+  `type` enum('order_placed','order_accepted','order_ready','order_picked_up','order_delivering','order_delivered','order_cancelled','payment_succeeded','payment_failed','payout_status','kyc_status','system','late_payment_requires_refund') CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci NOT NULL,
   `title` varchar(160) CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci NOT NULL,
   `body` varchar(500) CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci NOT NULL,
   `link_url` varchar(500) CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci DEFAULT NULL,
@@ -1182,6 +1182,7 @@ CREATE TABLE `wallet_transactions` (
   `performed_by_user_id` bigint unsigned DEFAULT NULL,
   `created_at` datetime NOT NULL DEFAULT CURRENT_TIMESTAMP,
   PRIMARY KEY (`id`),
+  UNIQUE KEY `uq_wallet_tx_reference` (`wallet_id`,`reference_type`,`reference_id`,`tx_type`),
   KEY `idx_wt_wallet` (`wallet_id`,`created_at`),
   KEY `idx_wt_ref` (`reference_type`,`reference_id`),
   KEY `fk_wt_admin` (`performed_by_user_id`),

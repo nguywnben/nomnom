@@ -559,7 +559,7 @@ router.post('/orders/:id/cancel', ensureCustomer, async (req, res, next) => {
       [order.id],
     );
     await connection.query(
-      "UPDATE voucher_redemptions SET status = 'released', released_at = NOW() WHERE order_id = ? AND status = 'reserved'",
+      "UPDATE voucher_redemptions SET status = 'released', released_at = NOW() WHERE order_id = ? AND status IN ('reserved', 'redeemed')",
       [order.id],
     );
     await connection.query(
