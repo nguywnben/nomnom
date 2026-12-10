@@ -83,8 +83,9 @@ npm run db:migrate:status
   kèm bảng `schema_migrations` **và các dòng của nó**, trừ khi mọi migration
   đã idempotent — các file trước runner chưa idempotent và dựa vào baseline.
 - `schema_migrations` do runner sở hữu: không sửa tay/xóa dòng trong bảng này
-  ở thao tác thường lệ (xóa dòng của file trước runner sau khi catch-up đã
-  ghi sẽ khiến file đó bị xếp hàng thực thi ở lần chạy sau).
+  ở thao tác thường lệ. (Nếu dòng của file trước runner bị xóa sau khi
+  catch-up đã ghi, runner sẽ baseline lại file đó thay vì thực thi — nhưng
+  sửa tay vẫn gây drift checksum và mất dấu vết vận hành.)
 - File `*_rollback.sql` là script rollback thủ công, không được runner tự áp.
   Migration đối soát tài chính chỉ tác động `order_code LIKE 'DEMO-%'`;
   rollback nằm tại `database/migrations/20260831_reconcile_demo_finance_rollback.sql`.
