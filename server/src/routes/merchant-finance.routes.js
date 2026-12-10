@@ -87,53 +87,63 @@ function serializeSettings(row) {
 }
 
 router.get('/wallet', async (req, res, next) => {
-  const connection = await pool.getConnection();
   try {
-    await connection.beginTransaction();
-    const restaurant = await loadRestaurant(connection, req.auth.userId);
+    // Read-only: no FOR UPDATE lock and no mutation on a GET. The reserved
+    // amount is computed from payout_requests; wallets.pending_balance is
+    // maintained by the payout write paths, never reconciled here.
+    const restaurant = await loadRestaurant(pool, req.auth.userId);
     if (!restaurant) {
-      await connection.rollback();
       return res.status(404).json({ error: 'Không tìm thấy thông tin quán ăn của bạn.' });
     }
-    const wallet = await ensureMerchantWallet(connection, req.auth.userId);
-    const [[reservedRow]] = await connection.query(
-      "SELECT COALESCE(SUM(amount), 0) AS reserved FROM payout_requests WHERE wallet_id = ? AND status IN ('pending', 'approved')",
-      [wallet.id],
+    const [walletRows] = await pool.query(
+      "SELECT * FROM wallets WHERE user_id = ? AND owner_type = 'merchant' LIMIT 1",
+      [req.auth.userId],
     );
-    const reserved = Number(reservedRow.reserved);
-    if (Number(wallet.pending_balance) !== reserved) {
-      await connection.query('UPDATE wallets SET pending_balance = ? WHERE id = ?', [reserved, wallet.id]);
-      wallet.pending_balance = reserved;
+    const wallet = walletRows[0] || null;
+    const walletId = wallet?.id ?? null;
+
+    let reserved = 0;
+    if (walletId !== null) {
+      const [[reservedRow]] = await pool.query(
+        "SELECT COALESCE(SUM(amount), 0) AS reserved FROM payout_requests WHERE wallet_id = ? AND status IN ('pending', 'approved')",
+        [walletId],
+      );
+      reserved = Number(reservedRow.reserved);
     }
-    const [transactions] = await connection.query(
-      'SELECT * FROM wallet_transactions WHERE wallet_id = ? ORDER BY created_at DESC, id DESC LIMIT 50',
-      [wallet.id],
-    );
-    const [payouts] = await connection.query(
-      'SELECT * FROM payout_requests WHERE wallet_id = ? ORDER BY requested_at DESC, id DESC LIMIT 50',
-      [wallet.id],
-    );
-    const [[today]] = await connection.query(
+    const [transactions] = walletId !== null
+      ? await pool.query(
+        'SELECT * FROM wallet_transactions WHERE wallet_id = ? ORDER BY created_at DESC, id DESC LIMIT 50',
+        [walletId],
+      )
+      : [[]];
+    const [payouts] = walletId !== null
+      ? await pool.query(
+        'SELECT * FROM payout_requests WHERE wallet_id = ? ORDER BY requested_at DESC, id DESC LIMIT 50',
+        [walletId],
+      )
+      : [[]];
+    const [[today]] = await pool.query(
       "SELECT COUNT(*) AS deliveredOrders, COALESCE(SUM(merchant_earning), 0) AS merchantRevenue FROM orders WHERE restaurant_id = ? AND status = 'delivered' AND delivered_at >= CURDATE()",
       [restaurant.id],
     );
-    const [[month]] = await connection.query(
-      "SELECT COUNT(*) AS payoutCount, COALESCE(SUM(amount), 0) AS withdrawn FROM payout_requests WHERE wallet_id = ? AND status = 'completed' AND completed_at >= DATE_FORMAT(CURDATE(), '%Y-%m-01')",
-      [wallet.id],
-    );
-    const [[config]] = await connection.query(
+    const [[month]] = walletId !== null
+      ? await pool.query(
+        "SELECT COUNT(*) AS payoutCount, COALESCE(SUM(amount), 0) AS withdrawn FROM payout_requests WHERE wallet_id = ? AND status = 'completed' AND completed_at >= DATE_FORMAT(CURDATE(), '%Y-%m-01')",
+        [walletId],
+      )
+      : [[{ payoutCount: 0, withdrawn: 0 }]];
+    const [[config]] = await pool.query(
       "SELECT config_value FROM platform_config WHERE config_key = 'min_payout_amount' LIMIT 1",
     );
-    await connection.commit();
     return res.json({
       wallet: {
-        id: Number(wallet.id),
-        balance: Number(wallet.balance),
+        id: walletId !== null ? Number(walletId) : null,
+        balance: wallet ? Number(wallet.balance) : 0,
         pendingBalance: reserved,
-        availableBalance: Math.max(0, Number(wallet.balance) - reserved),
-        totalEarned: Number(wallet.total_earned),
-        totalWithdrawn: Number(wallet.total_withdrawn),
-        isLocked: Boolean(wallet.is_locked),
+        availableBalance: Math.max(0, (wallet ? Number(wallet.balance) : 0) - reserved),
+        totalEarned: wallet ? Number(wallet.total_earned) : 0,
+        totalWithdrawn: wallet ? Number(wallet.total_withdrawn) : 0,
+        isLocked: wallet ? Boolean(wallet.is_locked) : false,
       },
       settings: {
         commissionRate: Number(restaurant.commission_rate),
@@ -162,10 +172,7 @@ router.get('/wallet', async (req, res, next) => {
       payouts: payouts.map(serializePayout),
     });
   } catch (error) {
-    await connection.rollback();
     return next(error);
-  } finally {
-    connection.release();
   }
 });
 

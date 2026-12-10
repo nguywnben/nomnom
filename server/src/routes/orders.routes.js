@@ -27,12 +27,12 @@ async function getActiveCart(connection, customerId) {
   return carts[0];
 }
 
-// Hàm sinh mã đơn hàng
-function generateOrderCode() {
+// Hàm sinh mã đơn hàng (crypto randomness; insert retries on collision)
+export function generateOrderCode() {
   const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'; // Không có 0, O, 1, I
   let code = '';
   for (let i = 0; i < 5; i++) {
-    code += chars.charAt(Math.floor(Math.random() * chars.length));
+    code += chars.charAt(crypto.randomInt(chars.length));
   }
   return `ORD-${code}`;
 }
@@ -229,42 +229,52 @@ router.post('/', requireAuth, async (req, res, next) => {
       status = 'pending_payment';
     }
 
-    const orderCode = generateOrderCode();
-
-    const [orderResult] = await connection.query(
-      `INSERT INTO orders (
-        order_code, customer_id, restaurant_id, voucher_id, delivery_address_id, delivery_address_snapshot,
-        delivery_lat, delivery_lng, pickup_lat, pickup_lng, distance_km,
-        subtotal, delivery_fee, discount_amount, voucher_code_snapshot, total_amount,
-        merchant_earning, platform_fee,
-        status, payment_status, payment_method, customer_note, estimated_delivery_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-      [
-        orderCode,
-        customerId,
-        restaurant.id,
-        voucher ? voucher.id : null,
-        deliveryAddress.id,
-        snapshotAddress,
-        Number(deliveryAddress.latitude),
-        Number(deliveryAddress.longitude),
-        Number(restaurant.latitude),
-        Number(restaurant.longitude),
-        distance_km,
-        subtotal,
-        delivery_fee,
-        discount_amount,
-        voucher ? voucher.code : null,
-        total_amount,
-        merchant_earning,
-        platform_fee,
-        status,
-        payment_status,
-        paymentMethod,
-        customerNote || null,
-        estimated_delivery_at,
-      ]
-    );
+    let orderCode;
+    let orderResult;
+    let lastInsertError;
+    for (let attempt = 0; attempt < 5 && !orderResult; attempt++) {
+      orderCode = generateOrderCode();
+      try {
+        [orderResult] = await connection.query(
+            `INSERT INTO orders (
+              order_code, customer_id, restaurant_id, voucher_id, delivery_address_id, delivery_address_snapshot,
+              delivery_lat, delivery_lng, pickup_lat, pickup_lng, distance_km,
+              subtotal, delivery_fee, discount_amount, voucher_code_snapshot, total_amount,
+              merchant_earning, platform_fee,
+              status, payment_status, payment_method, customer_note, estimated_delivery_at
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+            [
+              orderCode,
+              customerId,
+              restaurant.id,
+              voucher ? voucher.id : null,
+              deliveryAddress.id,
+              snapshotAddress,
+              Number(deliveryAddress.latitude),
+              Number(deliveryAddress.longitude),
+              Number(restaurant.latitude),
+              Number(restaurant.longitude),
+              distance_km,
+              subtotal,
+              delivery_fee,
+              discount_amount,
+              voucher ? voucher.code : null,
+              total_amount,
+              merchant_earning,
+              platform_fee,
+              status,
+              payment_status,
+              paymentMethod,
+              customerNote || null,
+              estimated_delivery_at,
+            ],
+              );
+      } catch (insertError) {
+        if (insertError?.code !== 'ER_DUP_ENTRY') throw insertError;
+        lastInsertError = insertError;
+      }
+    }
+    if (!orderResult) throw lastInsertError;
 
     const orderId = orderResult.insertId;
 

@@ -157,15 +157,18 @@ export async function creditMerchantForDeliveredOrder(conn, order) {
   const amount = Number(order.merchant_earning);
   const balanceAfter = Number(wallet.balance) + amount;
 
-  await conn.query(
-    'UPDATE wallets SET balance = balance + ?, total_earned = total_earned + ?, updated_at = NOW() WHERE id = ?',
-    [amount, amount, wallet.id],
-  );
-
-  await conn.query(
-    `INSERT INTO wallet_transactions (
+  // Exactly-once is enforced by uq_wallet_tx_reference at the DB level:
+  // INSERT IGNORE claims the credit first; only the winner moves the balance.
+  const [insertResult] = await conn.query(
+    `INSERT IGNORE INTO wallet_transactions (
       wallet_id, direction, amount, balance_after, tx_type, reference_type, reference_id, description, created_at
     ) VALUES (?, 'credit', ?, ?, 'order_earning', 'order', ?, ?, NOW())`,
     [wallet.id, amount, balanceAfter, order.id, `Doanh thu đơn ${order.order_code}`],
+  );
+  if (insertResult.affectedRows === 0) return;
+
+  await conn.query(
+    'UPDATE wallets SET balance = balance + ?, total_earned = total_earned + ?, updated_at = NOW() WHERE id = ?',
+    [amount, amount, wallet.id],
   );
 }
