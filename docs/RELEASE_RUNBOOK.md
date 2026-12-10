@@ -82,6 +82,9 @@ npm run db:migrate:status
 - Khi tái sinh `database/nomnom.sql` từ database đã migrate (Slice 9): phải
   kèm bảng `schema_migrations` **và các dòng của nó**, trừ khi mọi migration
   đã idempotent — các file trước runner chưa idempotent và dựa vào baseline.
+- `schema_migrations` do runner sở hữu: không sửa tay/xóa dòng trong bảng này
+  ở thao tác thường lệ (xóa dòng của file trước runner sau khi catch-up đã
+  ghi sẽ khiến file đó bị xếp hàng thực thi ở lần chạy sau).
 - File `*_rollback.sql` là script rollback thủ công, không được runner tự áp.
   Migration đối soát tài chính chỉ tác động `order_code LIKE 'DEMO-%'`;
   rollback nằm tại `database/migrations/20260831_reconcile_demo_finance_rollback.sql`.
