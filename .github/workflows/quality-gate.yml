@@ -156,6 +156,9 @@ jobs:
       - name: Run Playwright E2E and axe accessibility checks
         working-directory: client
         run: npm run test:e2e
+      - name: Preserve API log on failure
+        if: failure()
+        run: cp /tmp/api.log ./api-e2e.log || true
       - name: Upload Playwright report on failure
         if: failure()
         uses: actions/upload-artifact@v4
@@ -164,4 +167,5 @@ jobs:
           path: |
             client/playwright-report
             client/test-results
+            api-e2e.log
           retention-days: 7

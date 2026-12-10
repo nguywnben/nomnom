@@ -26,7 +26,10 @@ export default defineConfig({
     // Force a production build: NODE_ENV=test (set by CI/verify-release for
     // the API) otherwise leaks into `vite build`, shipping development
     // React whose StrictMode double effects break session restore.
-    command: 'NODE_ENV=production npm run build && NODE_ENV=production npm run preview -- --host 127.0.0.1 --port 4173',
+    // `env` (not a POSIX `NODE_ENV=...` shell prefix) keeps this working
+    // on Windows PowerShell too.
+    command: 'npm run build && npm run preview -- --host 127.0.0.1 --port 4173',
+    env: { NODE_ENV: 'production' },
     url: baseURL,
     reuseExistingServer: !process.env.CI,
     timeout: 240_000,

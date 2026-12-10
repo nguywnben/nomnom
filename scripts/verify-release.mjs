@@ -34,12 +34,15 @@ function collectJavaScriptFiles(directory) {
   return fs.readdirSync(directory, { withFileTypes: true }).flatMap((entry) => {
     const target = path.join(directory, entry.name);
     if (entry.isDirectory()) return collectJavaScriptFiles(target);
-    return entry.isFile() && target.endsWith('.js') ? [target] : [];
+    return entry.isFile() && (target.endsWith('.js') || target.endsWith('.mjs')) ? [target] : [];
   });
 }
 
 function checkServerSyntax() {
-  const files = collectJavaScriptFiles(path.join(repositoryRoot, 'server', 'src'));
+  const files = [
+    ...collectJavaScriptFiles(path.join(repositoryRoot, 'server', 'src')),
+    ...collectJavaScriptFiles(path.join(repositoryRoot, 'server', 'scripts')),
+  ];
   for (const file of files) {
     const result = spawnSync(process.execPath, ['--check', file], { encoding: 'utf8' });
     if (result.status !== 0) {
