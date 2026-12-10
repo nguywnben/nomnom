@@ -8,7 +8,7 @@ import Image from '../components/Image.jsx';
 import Logo from '../components/Logo.jsx';
 import Avatar from '../components/Avatar.jsx';
 import SkipLink from '../components/SkipLink.jsx';
-import { helpers } from '../data/mock.js';
+import { helpers } from '../lib/imageUrls.js';
 
 // ---------------------------------------------------------------------------
 // Landing page — high-converting food brand splash, NOT a SaaS marketing page.

@@ -331,36 +331,6 @@ export default function CustomerCheckout() {
     );
   }; */
 
-  /* useEffect(() => {
-    ghnLocationsApi.getProvinces()
-      .then(setProvinces)
-      .catch(err => console.error('Failed to load provinces:', err));
-  }, []);
-
-  useEffect(() => {
-    if (!selectedProvinceCode) {
-      setDistricts([]);
-      setSelectedDistrictCode('');
-      setWards([]);
-      setSelectedWardCode('');
-      return;
-    }
-    ghnLocationsApi.getDistricts(selectedProvinceCode)
-      .then(setDistricts)
-      .catch(err => console.error('Failed to load districts:', err));
-  }, [selectedProvinceCode]);
-
-  useEffect(() => {
-    if (!selectedDistrictCode) {
-      setWards([]);
-      setSelectedWardCode('');
-      return;
-    }
-    ghnLocationsApi.getWards(selectedDistrictCode)
-      .then(setWards)
-      .catch(err => console.error('Failed to load wards:', err));
-  }, [selectedDistrictCode]); */
-
   useEffect(() => {
     if (addressId && addresses.length > 0 && !isAddingNewAddress) {
       const addr = addresses.find((a) => a.id === addressId);

@@ -1,7 +1,7 @@
 import { Link } from 'react-router-dom';
 import Logo from '../../components/Logo.jsx';
 import SkipLink from '../../components/SkipLink.jsx';
-import { helpers } from '../../data/mock.js';
+import { helpers } from '../../lib/imageUrls.js';
 
 // ---------------------------------------------------------------------------
 // Khung 2 cột cho mọi trang xác thực (đăng nhập / đăng ký / quên mật khẩu /
