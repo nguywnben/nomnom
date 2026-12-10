@@ -268,7 +268,7 @@ router.post('/', requireAuth, async (req, res, next) => {
               customerNote || null,
               estimated_delivery_at,
             ],
-              );
+          );
       } catch (insertError) {
         if (insertError?.code !== 'ER_DUP_ENTRY') throw insertError;
         lastInsertError = insertError;

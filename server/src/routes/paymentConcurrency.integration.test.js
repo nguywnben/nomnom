@@ -378,3 +378,183 @@ test('admin VNPay refund initiation holds no InnoDB locks across the HTTP call',
   assert.equal(refunds[0].status, 'succeeded');
   assert.equal(refunds[0].gateway_txn_id, '14000099');
 });
+
+async function seedPaidVnpayOrder(prefix) {
+  const admin = await seedUser({ role: 'admin', prefix: `${prefix}-admin` });
+  const customer = await seedUser({ role: 'customer', prefix: `${prefix}-customer` });
+  const merchant = await seedUser({ role: 'merchant', prefix: `${prefix}-merchant` });
+  const restaurantId = await seedRestaurant(merchant.id);
+  seedCounter += 1;
+  const suffix = `${Date.now()}${seedCounter}`;
+  const orderCode = `${prefix}`.slice(0, 3).toUpperCase() + suffix;
+  const totalAmount = 115000;
+  const orderId = await seedOrder({
+    customerId: customer.id,
+    restaurantId,
+    orderCode: orderCode.slice(0, 20),
+    status: 'placed',
+    paymentMethod: 'vnpay',
+    paymentStatus: 'paid',
+    totalAmount,
+  });
+  const gatewayReference = `${orderCode.slice(0, 20)}-1`;
+  await pool.query(
+    `INSERT INTO payments (order_id, method, amount, currency, gateway, gateway_reference, gateway_txn_id, status, paid_at, gateway_created_at)
+     VALUES (?, 'vnpay', ?, 'VND', 'vnpay', ?, '14123456', 'succeeded', NOW(), NOW())`,
+    [orderId, totalAmount, gatewayReference],
+  );
+  return { admin, orderId, gatewayReference, totalAmount };
+}
+
+function refundGatewayResponse(seed, requestBody, overrides = {}, { sign = true } = {}) {
+  const response = {
+    vnp_ResponseId: 'test-response-id',
+    vnp_Command: 'refund',
+    vnp_ResponseCode: '00',
+    vnp_Message: 'Success',
+    vnp_TmnCode: process.env.VNPAY_TMN_CODE,
+    vnp_TxnRef: seed.gatewayReference,
+    vnp_Amount: String(seed.totalAmount * 100),
+    vnp_TransactionNo: '14000099',
+    vnp_TransactionType: '02',
+    vnp_TransactionStatus: '00',
+    vnp_RequestId: requestBody.vnp_RequestId,
+    vnp_OrderInfo: requestBody.vnp_OrderInfo,
+    ...overrides,
+  };
+  response.vnp_SecureHash = sign
+    ? signPipeFields(response, REFUND_RESPONSE_FIELDS, SECRET)
+    : '0'.repeat(128);
+  return response;
+}
+
+async function cancelWithStubbedGateway(seed, buildResponse, mutateDuringFetch) {
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = async (url, options) => {
+    if (!String(url).includes('gateway.invalid')) return originalFetch(url, options);
+    if (mutateDuringFetch) await mutateDuringFetch();
+    const requestBody = JSON.parse(options.body);
+    return {
+      ok: true,
+      text: async () => JSON.stringify(buildResponse(requestBody)),
+    };
+  };
+  try {
+    const response = await fetch(`${baseUrl}/api/v1/admin/orders/${seed.orderId}/cancel`, {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${tokenFor(seed.admin, ['admin'])}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({ reason: 'Hoàn tiền kiểm thử' }),
+    });
+    return { status: response.status, body: await response.json().catch(() => ({})) };
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+}
+
+test('phase 2: refund succeeds after order left cancellable states mid-flight', async () => {
+  const seed = await seedPaidVnpayOrder('midflight');
+
+  const { status, body } = await cancelWithStubbedGateway(
+    seed,
+    (requestBody) => refundGatewayResponse(seed, requestBody),
+    async () => {
+      await pool.query("UPDATE orders SET status = 'delivering' WHERE id = ?", [seed.orderId]);
+    },
+  );
+
+  assert.equal(status, 409);
+  assert.equal(body.code, 'REFUND_SUCCEEDED_ORDER_NOT_CANCELLABLE');
+  assert.equal(body.refund.status, 'succeeded');
+
+  const [[order]] = await pool.query('SELECT status, payment_status FROM orders WHERE id = ?', [seed.orderId]);
+  assert.equal(order.status, 'delivering');
+  assert.equal(order.payment_status, 'refunded');
+
+  const [refunds] = await pool.query('SELECT status FROM payment_refunds WHERE order_id = ?', [seed.orderId]);
+  assert.equal(refunds.length, 1);
+  assert.equal(refunds[0].status, 'succeeded');
+
+  const [audits] = await pool.query(
+    "SELECT id FROM audit_logs WHERE action = 'hoan_tien_khi_don_da_xu_ly' AND target_type = 'order' AND target_id = ?",
+    [String(seed.orderId)],
+  );
+  assert.ok(audits.length >= 1);
+});
+
+test('phase 2: refund lands after another actor cancelled the order mid-flight', async () => {
+  const seed = await seedPaidVnpayOrder('midcancel');
+
+  const { status, body } = await cancelWithStubbedGateway(
+    seed,
+    (requestBody) => refundGatewayResponse(seed, requestBody),
+    async () => {
+      await pool.query("UPDATE orders SET status = 'cancelled' WHERE id = ?", [seed.orderId]);
+    },
+  );
+
+  assert.equal(status, 200);
+  assert.equal(body.ok, true);
+  assert.equal(body.refund.status, 'succeeded');
+
+  const [[order]] = await pool.query('SELECT status, payment_status FROM orders WHERE id = ?', [seed.orderId]);
+  assert.equal(order.status, 'cancelled');
+  assert.equal(order.payment_status, 'refunded');
+
+  const [refunds] = await pool.query('SELECT status FROM payment_refunds WHERE order_id = ?', [seed.orderId]);
+  assert.equal(refunds[0].status, 'succeeded');
+
+  const [audits] = await pool.query(
+    "SELECT id FROM audit_logs WHERE action = 'hoan_tien_khi_don_da_xu_ly' AND target_type = 'order' AND target_id = ?",
+    [String(seed.orderId)],
+  );
+  assert.ok(audits.length >= 1);
+});
+
+test('phase 2: signed gateway rejection fails the refund and leaves the order untouched', async () => {
+  const seed = await seedPaidVnpayOrder('gwfail');
+
+  const { status, body } = await cancelWithStubbedGateway(
+    seed,
+    (requestBody) => refundGatewayResponse(seed, requestBody, {
+      vnp_ResponseCode: '91',
+      vnp_Message: 'Transaction not found',
+      vnp_TransactionStatus: '02',
+      vnp_TransactionNo: '',
+    }),
+  );
+
+  assert.equal(status, 502);
+  assert.equal(body.code, 'REFUND_REJECTED');
+
+  const [[order]] = await pool.query('SELECT status, payment_status FROM orders WHERE id = ?', [seed.orderId]);
+  assert.equal(order.status, 'placed');
+  assert.equal(order.payment_status, 'paid');
+
+  const [refunds] = await pool.query('SELECT status FROM payment_refunds WHERE order_id = ?', [seed.orderId]);
+  assert.equal(refunds.length, 1);
+  assert.equal(refunds[0].status, 'failed');
+});
+
+test('phase 2: unverifiable gateway response keeps refund initiated and order untouched', async () => {
+  const seed = await seedPaidVnpayOrder('gwunver');
+
+  const { status, body } = await cancelWithStubbedGateway(
+    seed,
+    (requestBody) => refundGatewayResponse(seed, requestBody, {}, { sign: false }),
+  );
+
+  assert.equal(status, 202);
+  assert.equal(body.code, 'REFUND_RECONCILIATION_REQUIRED');
+  assert.equal(body.refund.status, 'initiated');
+
+  const [[order]] = await pool.query('SELECT status, payment_status FROM orders WHERE id = ?', [seed.orderId]);
+  assert.equal(order.status, 'placed');
+  assert.equal(order.payment_status, 'paid');
+
+  const [refunds] = await pool.query('SELECT status FROM payment_refunds WHERE order_id = ?', [seed.orderId]);
+  assert.equal(refunds.length, 1);
+  assert.equal(refunds[0].status, 'initiated');
+});

@@ -1792,6 +1792,17 @@ router.post('/orders/:id/cancel', async (req, res, next) => {
           "UPDATE orders SET payment_status = 'refunded' WHERE id = ?",
           [order.id],
         );
+        await logAudit(phase2, {
+          adminId: req.auth.userId,
+          action: 'hoan_tien_khi_don_da_xu_ly',
+          targetType: 'order',
+          targetId: order.id,
+          metadata: {
+            maDonHang: order.order_code,
+            trangThaiDon: order.status,
+            maGiaoDichHoanTien: refundOutcome.transactionNo,
+          },
+        });
         await phase2.commit();
         return res.json({
           ok: true,
@@ -1800,6 +1811,10 @@ router.post('/orders/:id/cancel', async (req, res, next) => {
         });
       }
       if (!CANCELLABLE.includes(order.status)) {
+        await phase2.query(
+          "UPDATE orders SET payment_status = 'refunded' WHERE id = ?",
+          [order.id],
+        );
         await logAudit(phase2, {
           adminId: req.auth.userId,
           action: 'hoan_tien_khi_don_da_xu_ly',

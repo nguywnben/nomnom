@@ -419,6 +419,37 @@ test('extra capture on an already paid order raises the refund alert', async () 
   assert.equal(merchantAlerts.length, 0);
 });
 
+test('repeat return after late IPN still reports latePayment without re-alerting', async () => {
+  const seed = await seedPendingPayment();
+  const adminId = await seedAdminUser();
+
+  await pool.query(
+    "UPDATE orders SET status = 'expired', payment_status = 'failed' WHERE id = ?",
+    [seed.orderId],
+  );
+  await pool.query("UPDATE payments SET status = 'failed' WHERE id = ?", [seed.paymentId]);
+  await pool.query(
+    "UPDATE voucher_redemptions SET status = 'released', released_at = NOW() WHERE order_id = ?",
+    [seed.orderId],
+  );
+
+  const params = signedParams(seed, { vnp_ResponseCode: '00', vnp_TransactionStatus: '00' });
+  const ipn = await fetchJson('/api/v1/payments/vnpay/ipn', params);
+  assert.equal(ipn.body.RspCode, '00');
+
+  const ret = await fetchJson('/api/v1/payments/vnpay/return', params);
+  assert.equal(ret.status, 200);
+  assert.equal(ret.body.success, true);
+  assert.equal(ret.body.latePayment, true);
+  assert.equal(ret.body.requiresRefund, true);
+
+  const [alerts] = await pool.query(
+    "SELECT id FROM notifications WHERE user_id = ? AND type = 'late_payment_requires_refund'",
+    [adminId],
+  );
+  assert.equal(alerts.length, 1);
+});
+
 test('invalid-signature return for an unknown transaction rejects with 400, not a DB lookup 404', async () => {
   const params = {
     vnp_TmnCode: TMN_CODE,

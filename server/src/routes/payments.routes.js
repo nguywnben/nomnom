@@ -394,6 +394,11 @@ async function returnHandler(req, res, next) {
       let requiresRefundAlert = false;
       if (payment.status !== 'succeeded') {
         ({ requiresRefundAlert } = await processPaymentSuccess(connection, payment, req.query));
+      } else {
+        // Repeat return after IPN already processed the capture: report the
+        // late-payment outcome consistently without re-alerting.
+        requiresRefundAlert = payment.order_status === 'expired'
+          || payment.order_status === 'cancelled';
       }
       await connection.commit();
       return res.json({
