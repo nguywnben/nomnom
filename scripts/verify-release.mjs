@@ -10,6 +10,7 @@ const npmPrefix = fs.existsSync(bundledNpmCli) ? [bundledNpmCli] : [];
 const roundIndex = process.argv.indexOf('--rounds');
 const rounds = roundIndex === -1 ? 1 : Number(process.argv[roundIndex + 1]);
 const includeSmoke = process.argv.includes('--smoke');
+const includeE2e = process.argv.includes('--e2e');
 
 if (!Number.isInteger(rounds) || rounds < 1 || rounds > 3) {
   throw new Error('--rounds must be an integer between 1 and 3.');
@@ -60,6 +61,11 @@ for (let round = 1; round <= rounds; round += 1) {
   run('Server dependency audit', npmCommand, [...npmPrefix, 'audit', '--audit-level=high'], path.join(repositoryRoot, 'server'));
   if (includeSmoke) {
     run('Three-role API smoke', npmCommand, [...npmPrefix, 'run', 'smoke:roles'], path.join(repositoryRoot, 'server'));
+  }
+  if (includeE2e) {
+    // Requires the API (and MySQL) already running, same as --smoke; the
+    // client preview proxies /api to VITE_API_PROXY_TARGET (default :3000).
+    run('Playwright E2E and axe accessibility', npmCommand, [...npmPrefix, 'run', 'test:e2e'], path.join(repositoryRoot, 'client'));
   }
 }
 
