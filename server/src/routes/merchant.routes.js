@@ -9,6 +9,7 @@ import {
   serializeMerchantOrder,
   customerNotificationForAction,
 } from '../lib/merchantOrders.js';
+import { resolveCustomDateRange } from '../lib/dateRange.js';
 
 const router = Router();
 
@@ -544,21 +545,29 @@ router.get('/me/dashboard', requireAuth, async (req, res, next) => {
 
     const range = ['today', 'yesterday', 'week', 'month', '90d', 'all', 'custom'].includes(req.query.range) ? req.query.range : 'today';
     let { fromDate, toDate } = req.query;
+    const hasCustomFrom = typeof fromDate === 'string' && fromDate.trim() !== '';
+    const hasCustomTo = typeof toDate === 'string' && toDate.trim() !== '';
 
     let dateConditionSql = 'placed_at >= CURDATE()';
+    let dateParams = [];
     let chartDaysCount = 7;
     let chartEndDate = new Date();
     let chartDateConditionSql = 'placed_at >= DATE_SUB(CURDATE(), INTERVAL 6 DAY)';
+    let chartParams = [];
 
-    if (fromDate && toDate) {
-      const fromLiteral = pool.escape(`${fromDate} 00:00:00`);
-      const toLiteral = pool.escape(`${toDate} 23:59:59`);
-      dateConditionSql = `placed_at >= ${fromLiteral} AND placed_at <= ${toLiteral}`;
-      
-      const diffMs = Math.abs(new Date(toDate) - new Date(fromDate));
+    if (hasCustomFrom || hasCustomTo) {
+      const custom = resolveCustomDateRange(fromDate, toDate);
+      if (!custom.ok) {
+        return res.status(400).json({ error: custom.error });
+      }
+      dateConditionSql = 'placed_at >= ? AND placed_at <= ?';
+      dateParams = [custom.startDateTime, custom.endDateTime];
+
+      const diffMs = Math.abs(new Date(custom.toDate) - new Date(custom.fromDate));
       chartDaysCount = Math.min(90, Math.max(1, Math.ceil(diffMs / (1000 * 60 * 60 * 24)) + 1));
-      chartEndDate = new Date(toDate);
-      chartDateConditionSql = `placed_at >= ${fromLiteral} AND placed_at <= ${toLiteral}`;
+      chartEndDate = new Date(custom.toDate);
+      chartDateConditionSql = dateConditionSql;
+      chartParams = dateParams;
     } else if (range === 'all') {
       dateConditionSql = '1 = 1';
       chartDateConditionSql = '1 = 1';
@@ -587,7 +596,7 @@ router.get('/me/dashboard', requireAuth, async (req, res, next) => {
          COUNT(CASE WHEN status = 'placed' THEN 1 END) AS newOrderCount
        FROM orders
        WHERE restaurant_id = ?`,
-      [restaurantId]
+      [...dateParams, ...dateParams, restaurantId]
     );
 
     const orderCount = Number(summaryRows.orderCount);
@@ -610,7 +619,7 @@ router.get('/me/dashboard', requireAuth, async (req, res, next) => {
        GROUP BY oi.menu_item_id, oi.item_name_snapshot
        ORDER BY totalSold DESC, revenue DESC
        LIMIT 5`,
-      [restaurantId]
+      [restaurantId, ...dateParams]
     );
 
     const formattedTopItems = topItems.map(item => ({
@@ -690,7 +699,7 @@ router.get('/me/dashboard', requireAuth, async (req, res, next) => {
            AND ${chartDateConditionSql}
          GROUP BY DATE_FORMAT(placed_at, '%Y-%m-%d')
          ORDER BY DATE_FORMAT(placed_at, '%Y-%m-%d') ASC`,
-        [restaurantId]
+        [restaurantId, ...chartParams]
       );
 
       for (const row of chartRows) {
