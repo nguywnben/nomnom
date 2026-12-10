@@ -58,4 +58,6 @@ Nêu kết quả test, build, dependency audit, backup và rollback.
 
 Trả lời: nhóm thu hẹp phạm vi để hoàn thiện sâu chuỗi đặt món–nhà hàng–quản trị. Giao hàng vẫn
 được thực hiện bởi nhà hàng hoặc đối tác ngoài, nhưng NomNom không tuyên bố cung cấp marketplace
-tài xế. Schema cũ được giữ ở trạng thái legacy để tránh migration phá hủy ngay trước bảo vệ.
+tài xế. Schema driver cũ đã được loại bỏ hoàn toàn bằng migration
+`20261214_drop_legacy_driver_schema.sql` (Slice 9, sau backup và rehearsal) — không còn
+bảng/cột/enum `driver` nào trong schema hiện tại.

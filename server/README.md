@@ -4,7 +4,7 @@ API Node.js (Express + MySQL) cho frontend NomNom.
 
 ## Yêu cầu
 
-- Node.js 18+
+- Node.js 22+
 - MySQL 8 với database `nomnom` (import `database/nomnom.sql` từ thư mục gốc repo)
 - Nếu dùng upload ảnh, cấu hình thêm Cloudinary trong `.env`
 
@@ -69,11 +69,8 @@ Tất cả endpoint `/api/v1/admin/*` (trừ khi ghi chú khác) yêu cầu `Aut
 
 Approve/reject tự động: insert `notifications`, gửi email (nodemailer / log DEV nếu chưa cấu SMTP).
 
-Nếu DB cũ thiếu bảng banner:
-
-```bash
-mysql -u root -p nomnom < sql/002_home_promo_banners.sql
-```
+Schema được quản lý bằng migration có phiên bản (xem mục Wave 4-5 bên dưới);
+server không tự chạy DDL khi khởi động.
 
 ## Frontend
 
@@ -91,11 +88,11 @@ cd client && npm run dev
 
 ## Wave 4 Runtime
 
-Apply both Wave 4 migrations after the base database import:
+Apply the versioned migrations after the base database import (idempotent,
+tracked in `schema_migrations`):
 
 ```bash
-mysql -u root -p nomnom < ../database/migrations/20260711_wave4_foundation.sql
-mysql -u root -p nomnom < ../database/migrations/20260803_wave4_completion.sql
+npm run db:migrate && npm run db:migrate:status
 ```
 
 Configure `VNPAY_TMN_CODE` and `VNPAY_HASH_SECRET` in `server/.env`. Sandbox URLs already have defaults in `.env.example`; never commit the real secret.
@@ -110,14 +107,11 @@ Wave 4 API contracts and verification evidence are documented in:
 
 - `docs/planning/issues-wave-4.md`
 - `docs/wave-4-completed.md`
-- `tasks/todo.md`
 
 
 ## Wave 5 Runtime
 
-Apply the Wave 5 migration after the Wave 4 migrations:
-
-    mysql -u root -p nomnom < ../database/migrations/20260804_wave5_completion.sql
+Wave 5 schema is part of the same migration runner (`npm run db:migrate` ở trên).
 
 Wave 5 authenticated endpoint groups:
 

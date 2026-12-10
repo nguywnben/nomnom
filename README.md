@@ -169,7 +169,10 @@ Copy the committed example files; never commit real `.env` files.
 | `CLOUDINARY_*` | For uploads | Cloudinary credentials |
 | `SMTP_*` | For real email | SMTP transport; development logs OTP when omitted |
 | `VNPAY_TMN_CODE`, `VNPAY_HASH_SECRET` | For VNPay | Sandbox merchant credentials; never commit them |
-| `VNPAY_API_URL`, `VNPAY_RETURN_URL`, `VNPAY_IPN_URL` | For VNPay | Refund QueryDR endpoint and browser/IPN callback URLs |
+| `VNPAY_URL` | For VNPay | Checkout redirect URL (payment page) |
+| `VNPAY_API_URL`, `VNPAY_RETURN_URL` | For VNPay | Refund/QueryDR endpoint and browser return URL |
+| `VNPAY_IPN_URL` | For VNPay | IPN callback URL — configured in the VNPay merchant portal (not read in `server/src/`); must point to `/api/v1/payments/vnpay/ipn` |
+| `RESEND_API_KEY`, `RESEND_FROM` | No | Resend email transport alternative to SMTP |
 | `ORS_API_KEY`, `ORS_API_BASE_URL` | No | OpenRouteService routing for delivery quotes; empty = Haversine estimate |
 | `DEMO_MODE`, `ALLOW_PROD_DEMO` | No | Opt-in demo mode (default off); production boot refuses it without `ALLOW_PROD_DEMO=true` |
 | `TRUST_PROXY` | No | Proxy hops for correct `req.ip`; empty = 1 in production, false locally |
@@ -203,7 +206,7 @@ Run commands from the relevant package directory.
 | Client | `npm run test:e2e` | Playwright E2E journeys + axe WCAG 2.2 AA (needs API + MySQL running) |
 | Server | `npm run dev` | Start the API with Node watch mode |
 | Server | `npm start` | Start the API without watch mode |
-| Server | `npm test` | Run VNPay and voucher regression tests |
+| Server | `npm test` | Run auth/CSRF, security-limit, concurrency, migration, worker, VNPay and voucher tests (207) |
 | Server | `npm run smoke:roles` | Verify three-role access and cross-role denial |
 | Server | `npm run db:migrate` / `db:migrate:status` | Apply / inspect versioned SQL migrations |
 | Server | `npm run start:worker` | Standalone order-lifecycle + refund-reconciliation worker |

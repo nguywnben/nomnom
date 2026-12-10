@@ -1,4 +1,4 @@
-# NomNom Release Runbook — Báo cáo 03/09/2026
+# NomNom Release Runbook — v1.0.0
 
 ## Phạm vi bản phát hành
 
@@ -163,7 +163,7 @@ Mỗi vòng chạy client lint/test/build, server tests/syntax, audit dependency
 smoke cho ba vai trò. Thêm `--e2e` để chạy thêm Playwright E2E + axe mỗi vòng (API phải đang chạy).
 Chỉ GO khi hai vòng liên tiếp cùng xanh.
 
-Quality gate trên GitHub Actions (`.github/workflows/quality-gate.yml`) gồm bốn job: client
+Quality gate trên GitHub Actions (`.github/workflows/quality-gate.yml`) gồm ba job: client
 (lint/test/build/audit), server (MySQL 8.4 import + migrate x2 + test + boot API chạy
 `smoke:roles` + syntax + audit), và E2E (MySQL + migrate + API + Chromium chạy
 `npm run test:e2e` trong `client/`, gồm axe WCAG 2.2 AA — 0 vi phạm critical/serious).
