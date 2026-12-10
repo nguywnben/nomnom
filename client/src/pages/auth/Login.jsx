@@ -6,6 +6,7 @@ import Input from '../../components/Input.jsx';
 import { useApp } from '../../context/AppContext.jsx';
 import { resolveLoginRedirect } from '../../lib/auth.js';
 import { getRememberLoginPref } from '../../lib/authStorage.js';
+import { DEMO_MODE_ENABLED } from '../../lib/demoMode.js';
 
 export default function LoginPage() {
   const nav = useNavigate();
@@ -64,6 +65,7 @@ export default function LoginPage() {
         {error && <p className="text-caption text-error" role="alert">{error}</p>}
         <Button type="submit" loading={loading} className="mt-xs">Đăng nhập</Button>
 
+        {DEMO_MODE_ENABLED && (
         <div className="mt-sm pt-sm border-t border-hairline">
           <p className="text-caption text-ink-secondary mb-xs text-center font-medium">
             Tài khoản trải nghiệm nhanh (Demo):
@@ -107,6 +109,7 @@ export default function LoginPage() {
             </button>
           </div>
         </div>
+        )}
       </form>
     </AuthLayout>
   );
