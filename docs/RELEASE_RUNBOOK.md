@@ -138,11 +138,16 @@ trong web process ở production:
   đối soát mới trong tick), `SHUTDOWN_TIMEOUT_MS` (mặc định 15000).
 - Cron/smoke một lần: `npm run worker:once` chạy đúng một tick rồi thoát; thoát
   mã 0 khi tick hoàn tất hoặc bị tranh lease (bỏ qua sạch), mã 1 khi có sweep lỗi
-  hoặc không khởi động được.
-- Shutdown mềm: cả web và worker đều bắt `SIGTERM`/`SIGINT` — dừng nhận việc mới,
-  tick đang chạy sẽ commit (hoặc rollback) trọn sweep hiện tại rồi bỏ qua phần còn
-  lại, nhả lease, đóng server/pool rồi thoát 0. Toàn bộ quá trình bị giới hạn bởi
-  `SHUTDOWN_TIMEOUT_MS`; quá hạn hoặc nhận tín hiệu thứ hai sẽ thoát 1.
+  hoặc không khởi động được. `SIGTERM` giữa tick cũng thoát mềm (mục dưới).
+- Shutdown mềm: cả web và worker (kể cả `worker:once`) đều bắt
+  `SIGTERM`/`SIGINT` — dừng nhận việc mới, tick đang chạy sẽ commit (hoặc rollback)
+  trọn sweep hiện tại rồi bỏ qua phần còn lại, nhả lease, đóng server/pool rồi
+  thoát 0. Toàn bộ quá trình bị giới hạn bởi `SHUTDOWN_TIMEOUT_MS` (tối thiểu 1s);
+  quá hạn hoặc nhận tín hiệu thứ hai sẽ thoát 1. Khi dừng giữa sweep đối soát
+  refund, tick không bắt đầu đợt QueryDR mới nào (đợt đang chạy dở vẫn kết thúc
+  nguyên tử trong giới hạn timeout HTTP 10s của nó), nên ngân sách tắt mặc định
+  15s đủ cho trường hợp xấu nhất; đặt `SHUTDOWN_TIMEOUT_MS` nhỏ hơn timeout HTTP
+  của một đợt QueryDR sẽ khiến lần tắt đó thoát 1 thay vì 0.
 
 ## 5. Quality gate bắt buộc
 
