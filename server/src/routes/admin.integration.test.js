@@ -2,12 +2,9 @@ import 'dotenv/config';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import pool from '../db/pool.js';
-import { ensureWave5Schema } from '../lib/wave5Schema.js';
 import { logAudit } from '../lib/audit.js';
 
 test('Kiểm thử tích hợp các tác vụ Admin - Duyệt, Từ chối, Hủy đơn, Khóa tài khoản và Ghi nhật ký đối soát', async () => {
-  // Khởi tạo cấu trúc bảng trước khi chạy test
-  await ensureWave5Schema(pool);
 
   const connection = await pool.getConnection();
   try {

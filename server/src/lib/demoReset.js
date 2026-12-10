@@ -2,7 +2,6 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import mysql from 'mysql2/promise';
-import { ensureWave5Schema } from './wave5Schema.js';
 
 const repositoryRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..', '..');
 const backupDirectory = path.join(repositoryRoot, 'backups');
@@ -90,8 +89,9 @@ export async function resetDemoDatabase() {
 
   try {
     console.log(`[Demo] Bắt đầu nạp lại dữ liệu mẫu từ ${path.basename(seedPath)}...`);
+    // The seed dump (database/nomnom.sql) already contains the full schema,
+    // including the former wave-5 tables; no DDL follows the reload.
     await connection.query(sql);
-    await ensureWave5Schema(connection);
     lastResetTimestamp = new Date().toISOString();
     console.log(`[Demo] Khôi phục dữ liệu mẫu hoàn tất lúc ${lastResetTimestamp}.`);
     return {

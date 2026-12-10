@@ -23,12 +23,11 @@ import locationsRoutes from './routes/locations.routes.js';
 import demoRoutes from './routes/demo.routes.js';
 import { resetDemoDatabase } from './lib/demoReset.js';
 import { assertDemoModeAllowedInProduction, isDemoModeEnabled } from './lib/demoGuard.js';
-import { ensureWave5Schema } from './lib/wave5Schema.js';
-import { DEFAULT_HOME_PAGE_CONFIG } from './lib/homePageConfig.js';
 import { creditMerchantForDeliveredOrder } from './lib/merchantOrders.js';
 import { canAutomaticallyCancelOrder } from './lib/orderExpiry.js';
 import { normalizeWorkerBatchSize } from './lib/workerBatch.js';
 import pool, { verifyDbConnection } from './db/pool.js';
+import { assertRequiredSchema } from './lib/schemaCheck.js';
 import { createRateLimiter, securityHeaders } from './middleware/security.js';
 import { assertJwtSecretStrong } from './lib/auth.js';
 import { assertCookieConfig } from './lib/cookies.js';
@@ -101,238 +100,6 @@ app.use((err, _req, res, _next) => {
     ...(process.env.NODE_ENV !== 'production' && err.code ? { code: err.code } : {}),
   });
 });
-
-async function ensureSuspensionColumn() {
-  const [rows] = await pool.query("SHOW COLUMNS FROM users LIKE 'suspension_expires_at'");
-  if (!rows.length) {
-    console.log('[DB] Thêm cột suspension_expires_at vào bảng users');
-    await pool.query("ALTER TABLE users ADD COLUMN suspension_expires_at datetime DEFAULT NULL");
-  }
-}
-
-async function ensureHomePageSettings() {
-  await pool.query(`CREATE TABLE IF NOT EXISTS home_page_settings (
-    id tinyint UNSIGNED NOT NULL PRIMARY KEY,
-    config_json json NOT NULL,
-    updated_by_admin_id bigint UNSIGNED DEFAULT NULL,
-    updated_at datetime NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP
-  ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4`);
-  await pool.query('INSERT IGNORE INTO home_page_settings (id, config_json) VALUES (1, ?)', [JSON.stringify(DEFAULT_HOME_PAGE_CONFIG)]);
-}
-
-async function ensureSuspensionReasonColumn() {
-  const [rows] = await pool.query("SHOW COLUMNS FROM users LIKE 'suspension_reason'");
-  if (!rows.length) {
-    console.log('[DB] Thêm cột suspension_reason vào bảng users');
-    await pool.query("ALTER TABLE users ADD COLUMN suspension_reason text DEFAULT NULL");
-  }
-}
-
-async function ensureVoucherSchema() {
-  const [voucherTables] = await pool.query("SHOW TABLES LIKE 'vouchers'");
-  if (!voucherTables.length) {
-    console.log('[DB] Tạo bảng vouchers');
-    await pool.query(`
-      CREATE TABLE vouchers (
-        id bigint UNSIGNED NOT NULL AUTO_INCREMENT,
-        restaurant_id bigint UNSIGNED DEFAULT NULL,
-        created_by_user_id bigint UNSIGNED NOT NULL,
-        code varchar(40) COLLATE utf8mb4_unicode_ci NOT NULL,
-        name varchar(160) COLLATE utf8mb4_unicode_ci NOT NULL,
-        description varchar(500) COLLATE utf8mb4_unicode_ci DEFAULT NULL,
-        discount_type enum('percent','fixed') COLLATE utf8mb4_unicode_ci NOT NULL,
-        discount_value bigint UNSIGNED NOT NULL,
-        max_discount_amount bigint UNSIGNED DEFAULT NULL,
-        min_order_amount bigint UNSIGNED NOT NULL DEFAULT '0',
-        usage_limit int UNSIGNED DEFAULT NULL,
-        per_user_limit int UNSIGNED NOT NULL DEFAULT '1',
-        starts_at datetime NOT NULL,
-        ends_at datetime NOT NULL,
-        status enum('draft','active','paused') COLLATE utf8mb4_unicode_ci NOT NULL DEFAULT 'draft',
-        created_at datetime NOT NULL DEFAULT CURRENT_TIMESTAMP,
-        updated_at datetime NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
-        PRIMARY KEY (id),
-        UNIQUE KEY uq_vouchers_code (code),
-        KEY idx_vouchers_restaurant_status_window (restaurant_id, status, starts_at, ends_at),
-        KEY idx_vouchers_created_by (created_by_user_id)
-      ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
-    `);
-
-    // Seed default vouchers
-    try {
-      console.log('[DB] Seeding default vouchers...');
-      await pool.query(`
-        INSERT INTO vouchers (code, name, description, discount_type, discount_value, min_order_amount, max_discount_amount, starts_at, ends_at, status, created_by_user_id)
-        VALUES 
-          ('NOMNOM15', 'NOMNOM15', 'Giảm 15%', 'percent', 15, 0, 250000, '2026-01-01 00:00:00', '2027-12-31 23:59:59', 'active', 1),
-          ('NEW50K', 'NEW50K', 'Giảm 50K', 'fixed', 50000, 200000, NULL, '2026-01-01 00:00:00', '2027-12-31 23:59:59', 'active', 1)
-      `);
-    } catch (e) {
-      console.log('[DB] Seeding default vouchers failed (user ID 1 might not exist):', e.message);
-    }
-  } else {
-    const [restaurantIdRows] = await pool.query("SHOW COLUMNS FROM vouchers LIKE 'restaurant_id'");
-    if (!restaurantIdRows.length) {
-      console.log('[DB] Thêm cột restaurant_id vào bảng vouchers');
-      await pool.query("ALTER TABLE vouchers ADD COLUMN restaurant_id bigint UNSIGNED DEFAULT NULL AFTER id");
-    }
-  }
-
-  const [isPublicRows] = await pool.query("SHOW COLUMNS FROM vouchers LIKE 'is_public'");
-  if (!isPublicRows.length) {
-    console.log('[DB] Thêm cột is_public vào bảng vouchers');
-    await pool.query("ALTER TABLE vouchers ADD COLUMN is_public tinyint(1) NOT NULL DEFAULT 1 AFTER status");
-  }
-
-  const [savedTables] = await pool.query("SHOW TABLES LIKE 'customer_saved_vouchers'");
-  if (!savedTables.length) {
-    console.log('[DB] Tạo bảng customer_saved_vouchers');
-    await pool.query(`
-      CREATE TABLE customer_saved_vouchers (
-        id bigint UNSIGNED NOT NULL AUTO_INCREMENT,
-        customer_id bigint UNSIGNED NOT NULL,
-        voucher_id bigint UNSIGNED NOT NULL,
-        saved_at datetime NOT NULL DEFAULT CURRENT_TIMESTAMP,
-        PRIMARY KEY (id),
-        UNIQUE KEY uq_customer_voucher (customer_id, voucher_id),
-        KEY idx_customer (customer_id),
-        KEY idx_voucher (voucher_id)
-      ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
-    `);
-  }
-
-  const [dismissedTables] = await pool.query("SHOW TABLES LIKE 'customer_dismissed_vouchers'");
-  if (!dismissedTables.length) {
-    console.log('[DB] Tạo bảng customer_dismissed_vouchers');
-    await pool.query(`
-      CREATE TABLE customer_dismissed_vouchers (
-        id bigint UNSIGNED NOT NULL AUTO_INCREMENT,
-        customer_id bigint UNSIGNED NOT NULL,
-        voucher_id bigint UNSIGNED NOT NULL,
-        dismissed_at datetime NOT NULL DEFAULT CURRENT_TIMESTAMP,
-        PRIMARY KEY (id),
-        UNIQUE KEY uq_customer_dismissed (customer_id, voucher_id),
-        KEY idx_customer (customer_id),
-        KEY idx_voucher (voucher_id)
-      ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
-    `);
-  }
-
-  const [redemptionTables] = await pool.query("SHOW TABLES LIKE 'voucher_redemptions'");
-  if (!redemptionTables.length) {
-    console.log('[DB] Tạo bảng voucher_redemptions');
-    await pool.query(`
-      CREATE TABLE voucher_redemptions (
-        id bigint UNSIGNED NOT NULL AUTO_INCREMENT,
-        voucher_id bigint UNSIGNED NOT NULL,
-        customer_id bigint UNSIGNED NOT NULL,
-        order_id bigint UNSIGNED NOT NULL,
-        discount_amount bigint UNSIGNED NOT NULL,
-        status enum('reserved','redeemed','released') COLLATE utf8mb4_unicode_ci NOT NULL DEFAULT 'reserved',
-        redeemed_at datetime DEFAULT NULL,
-        released_at datetime DEFAULT NULL,
-        created_at datetime NOT NULL DEFAULT CURRENT_TIMESTAMP,
-        updated_at datetime NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
-        PRIMARY KEY (id),
-        UNIQUE KEY uq_voucher_redemptions_order (order_id),
-        KEY idx_voucher_redemptions_usage (voucher_id, status),
-        KEY idx_voucher_redemptions_customer (voucher_id, customer_id, status)
-      ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
-    `);
-  }
-
-  const [voucherIdRows] = await pool.query("SHOW COLUMNS FROM orders LIKE 'voucher_id'");
-  if (!voucherIdRows.length) {
-    console.log('[DB] Thêm cột voucher_id vào bảng orders');
-    await pool.query("ALTER TABLE orders ADD COLUMN voucher_id bigint UNSIGNED DEFAULT NULL AFTER restaurant_id");
-  }
-
-  const [voucherSnapshotRows] = await pool.query("SHOW COLUMNS FROM orders LIKE 'voucher_code_snapshot'");
-  if (!voucherSnapshotRows.length) {
-    console.log('[DB] Thêm cột voucher_code_snapshot vào bảng orders');
-    await pool.query("ALTER TABLE orders ADD COLUMN voucher_code_snapshot varchar(40) COLLATE utf8mb4_unicode_ci DEFAULT NULL AFTER discount_amount");
-  }
-}
-
-async function ensurePaymentSchema() {
-  const [referenceRows] = await pool.query("SHOW COLUMNS FROM payments LIKE 'gateway_reference'");
-  if (!referenceRows.length) {
-    console.log('[DB] Add payment gateway reference');
-    await pool.query(
-      "ALTER TABLE payments ADD COLUMN gateway_reference varchar(120) COLLATE utf8mb4_unicode_ci DEFAULT NULL AFTER gateway, ADD UNIQUE KEY uq_payments_gateway_reference (gateway_reference)",
-    );
-  }
-
-  const [createdAtRows] = await pool.query("SHOW COLUMNS FROM payments LIKE 'gateway_created_at'");
-  if (!createdAtRows.length) {
-    console.log('[DB] Add payment gateway creation timestamp');
-    await pool.query("ALTER TABLE payments ADD COLUMN gateway_created_at datetime DEFAULT NULL AFTER gateway_txn_id");
-  }
-
-  const [refundTables] = await pool.query("SHOW TABLES LIKE 'payment_refunds'");
-  if (!refundTables.length) {
-    console.log('[DB] Create payment_refunds table');
-    await pool.query([
-      "CREATE TABLE payment_refunds (",
-      "id bigint UNSIGNED NOT NULL AUTO_INCREMENT,",
-      "payment_id bigint UNSIGNED NOT NULL,",
-      "order_id bigint UNSIGNED NOT NULL,",
-      "request_id varchar(120) COLLATE utf8mb4_unicode_ci NOT NULL,",
-      "amount bigint UNSIGNED NOT NULL,",
-      "status enum('initiated','succeeded','failed') COLLATE utf8mb4_unicode_ci NOT NULL DEFAULT 'initiated',",
-      "gateway_txn_id varchar(120) COLLATE utf8mb4_unicode_ci DEFAULT NULL,",
-      "failure_reason varchar(500) COLLATE utf8mb4_unicode_ci DEFAULT NULL,",
-      "raw_response json DEFAULT NULL,",
-      "created_at datetime NOT NULL DEFAULT CURRENT_TIMESTAMP,",
-      "completed_at datetime DEFAULT NULL,",
-      "PRIMARY KEY (id),",
-      "UNIQUE KEY uq_payment_refunds_request (request_id),",
-      "KEY idx_payment_refunds_payment (payment_id, status),",
-      "KEY idx_payment_refunds_order (order_id, status),",
-      "CONSTRAINT fk_payment_refunds_payment FOREIGN KEY (payment_id) REFERENCES payments (id) ON DELETE RESTRICT,",
-      "CONSTRAINT fk_payment_refunds_order FOREIGN KEY (order_id) REFERENCES orders (id) ON DELETE RESTRICT",
-      ") ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci",
-    ].join(' '));
-  }
-}
-
-async function ensureRestaurantBankColumns() {
-  const [approvedAtRows] = await pool.query("SHOW COLUMNS FROM restaurants LIKE 'approved_at'");
-  if (!approvedAtRows.length) {
-    console.log('[DB] Thêm cột approved_at vào bảng restaurants');
-    await pool.query("ALTER TABLE restaurants ADD COLUMN approved_at datetime DEFAULT NULL AFTER status");
-  }
-
-  const [approvedByRows] = await pool.query("SHOW COLUMNS FROM restaurants LIKE 'approved_by_admin_id'");
-  if (!approvedByRows.length) {
-    console.log('[DB] Thêm cột approved_by_admin_id vào bảng restaurants');
-    await pool.query("ALTER TABLE restaurants ADD COLUMN approved_by_admin_id bigint UNSIGNED DEFAULT NULL AFTER approved_at");
-  }
-
-  const [rejectionRows] = await pool.query("SHOW COLUMNS FROM restaurants LIKE 'rejection_reason'");
-  if (!rejectionRows.length) {
-    console.log('[DB] Thêm cột rejection_reason vào bảng restaurants');
-    await pool.query("ALTER TABLE restaurants ADD COLUMN rejection_reason varchar(500) COLLATE utf8mb4_unicode_ci DEFAULT NULL AFTER approved_by_admin_id");
-  }
-
-  const [bankNoRows] = await pool.query("SHOW COLUMNS FROM restaurants LIKE 'bank_account_no'");
-  if (!bankNoRows.length) {
-    console.log('[DB] Thêm cột bank_account_no vào bảng restaurants');
-    await pool.query("ALTER TABLE restaurants ADD COLUMN bank_account_no varchar(40) COLLATE utf8mb4_unicode_ci DEFAULT NULL AFTER rejection_reason");
-  }
-
-  const [bankNameRows] = await pool.query("SHOW COLUMNS FROM restaurants LIKE 'bank_name'");
-  if (!bankNameRows.length) {
-    console.log('[DB] Thêm cột bank_name vào bảng restaurants');
-    await pool.query("ALTER TABLE restaurants ADD COLUMN bank_name varchar(120) COLLATE utf8mb4_unicode_ci DEFAULT NULL AFTER bank_account_no");
-  }
-
-  const [bankHolderRows] = await pool.query("SHOW COLUMNS FROM restaurants LIKE 'bank_account_holder'");
-  if (!bankHolderRows.length) {
-    console.log('[DB] Thêm cột bank_account_holder vào bảng restaurants');
-    await pool.query("ALTER TABLE restaurants ADD COLUMN bank_account_holder varchar(120) COLLATE utf8mb4_unicode_ci DEFAULT NULL AFTER bank_name");
-  }
-}
 
 async function startOrderExpiryWorker() {
   console.log('[Expiry Worker] Khởi tạo worker tự động hủy đơn hết hạn thanh toán (30 phút)');
@@ -540,143 +307,6 @@ async function startOrderExpiryWorker() {
   }, 60000); // Chạy mỗi 60 giây
 }
 
-async function ensureOrderPaymentStates() {
-  const [statusRows] = await pool.query("SHOW COLUMNS FROM orders LIKE 'status'");
-  const statusType = String(statusRows[0]?.Type ?? '');
-
-  if (statusType.includes("'payment_failed'") && statusType.includes("'expired'")) {
-    return;
-  }
-
-  console.log('[DB] Bổ sung trạng thái payment_failed và expired cho orders');
-  await pool.query(`ALTER TABLE orders MODIFY COLUMN status enum(
-    'pending_payment',
-    'payment_failed',
-    'placed',
-    'accepted',
-    'preparing',
-    'ready_for_pickup',
-    'picked_up',
-    'delivering',
-    'delivered',
-    'cancelled',
-    'failed',
-    'expired'
-  ) COLLATE utf8mb4_unicode_ci NOT NULL DEFAULT 'pending_payment'`);
-}
-
-async function ensureOrderDeliveryTimestamp() {
-  const [columns] = await pool.query("SHOW COLUMNS FROM orders LIKE 'delivering_at'");
-  if (!columns.length) {
-    await pool.query('ALTER TABLE orders ADD COLUMN delivering_at DATETIME NULL AFTER picked_up_at');
-    console.log('[DB] Bổ sung cột delivering_at cho orders');
-  }
-}
-
-async function ensureCheckoutIdempotencySchema() {
-  await pool.query(`CREATE TABLE IF NOT EXISTS order_checkout_idempotency (
-    id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
-    customer_id BIGINT UNSIGNED NOT NULL,
-    idempotency_key VARCHAR(128) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
-    request_hash CHAR(64) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
-    order_id BIGINT UNSIGNED DEFAULT NULL,
-    created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
-    updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
-    PRIMARY KEY (id),
-    UNIQUE KEY uq_checkout_customer_key (customer_id, idempotency_key),
-    KEY idx_checkout_order (order_id),
-    CONSTRAINT fk_checkout_customer FOREIGN KEY (customer_id) REFERENCES users (id) ON DELETE CASCADE,
-    CONSTRAINT fk_checkout_order FOREIGN KEY (order_id) REFERENCES orders (id) ON DELETE SET NULL
-  ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`);
-}
-
-async function ensureUploadOwnershipSchema() {
-  await pool.query(`CREATE TABLE IF NOT EXISTS uploaded_assets (
-    id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
-    owner_user_id BIGINT UNSIGNED NOT NULL,
-    public_id VARCHAR(255) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
-    secure_url VARCHAR(1000) NOT NULL,
-    folder VARCHAR(40) NOT NULL,
-    created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
-    deleted_at DATETIME DEFAULT NULL,
-    PRIMARY KEY (id),
-    UNIQUE KEY uq_uploaded_assets_public_id (public_id),
-    KEY idx_uploaded_assets_owner (owner_user_id, deleted_at),
-    CONSTRAINT fk_uploaded_assets_owner FOREIGN KEY (owner_user_id) REFERENCES users (id) ON DELETE CASCADE
-  ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`);
-}
-
-async function ensureDeliveryNotificationType() {
-  const [columns] = await pool.query("SHOW COLUMNS FROM notifications LIKE 'type'");
-  const type = String(columns[0]?.Type ?? '');
-  if (!type.includes("'order_delivering'") || !type.includes("'late_payment_requires_refund'")) {
-    await pool.query(`ALTER TABLE notifications MODIFY COLUMN type ENUM(
-      'order_placed', 'order_accepted', 'order_ready', 'order_picked_up', 'order_delivering',
-      'order_delivered', 'order_cancelled', 'payment_succeeded', 'payment_failed',
-      'payout_status', 'kyc_status', 'system', 'late_payment_requires_refund'
-    ) NOT NULL`);
-    console.log('[DB] Bổ sung loại thông báo order_delivering / late_payment_requires_refund');
-  }
-}
-
-const WALLET_TX_DEDUPE_HINT = 'Run the dedupe + ALTER in database/migrations/20261210_payment_concurrency.sql (pre-deploy step) before starting the server.';
-
-async function ensureWalletTxReferenceUnique() {
-  const [rows] = await pool.query(
-    "SHOW INDEX FROM wallet_transactions WHERE Key_name = 'uq_wallet_tx_reference'",
-  );
-  if (rows.length) return;
-
-  // Pre-flight: adding the unique key fails outright on duplicate groups.
-  // Detect them first so a long-lived DB that skipped the migration gets an
-  // actionable boot error instead of a raw ER_DUP_ENTRY from ALTER.
-  const [[dupes]] = await pool.query(
-    `SELECT COUNT(*) AS groups_count FROM (
-       SELECT 1 FROM wallet_transactions
-       WHERE reference_type IS NOT NULL AND reference_id IS NOT NULL
-       GROUP BY wallet_id, reference_type, reference_id, tx_type
-       HAVING COUNT(*) > 1
-     ) duplicate_groups`,
-  );
-  if (Number(dupes?.groups_count ?? 0) > 0) {
-    throw new Error(
-      `[DB] wallet_transactions has ${dupes.groups_count} duplicate (wallet_id, reference_type, reference_id, tx_type) group(s); `
-      + `cannot add uq_wallet_tx_reference. ${WALLET_TX_DEDUPE_HINT}`,
-    );
-  }
-
-  console.log('[DB] Thêm unique key uq_wallet_tx_reference cho wallet_transactions');
-  try {
-    await pool.query(
-      'ALTER TABLE wallet_transactions ADD UNIQUE KEY uq_wallet_tx_reference (wallet_id, reference_type, reference_id, tx_type)',
-    );
-  } catch (error) {
-    // A concurrent boot may have added the key between SHOW INDEX and ALTER.
-    if (error?.code === 'ER_DUP_KEYNAME' || error?.errno === 1061) return;
-    if (error?.code === 'ER_DUP_ENTRY') {
-      throw new Error(`[DB] Duplicate wallet_transactions rows appeared while adding uq_wallet_tx_reference. ${WALLET_TX_DEDUPE_HINT}`, { cause: error });
-    }
-    throw error;
-  }
-}
-
-async function ensureRestaurantAddressChangeCoordinates() {
-  const [columns] = await pool.query('SHOW COLUMNS FROM restaurant_address_change_requests');
-  const existing = new Set(columns.map((column) => column.Field));
-  const requiredColumns = {
-    current_latitude: 'DECIMAL(10,7) NULL',
-    current_longitude: 'DECIMAL(10,7) NULL',
-    proposed_latitude: 'DECIMAL(10,7) NULL',
-    proposed_longitude: 'DECIMAL(10,7) NULL',
-  };
-  for (const [name, definition] of Object.entries(requiredColumns)) {
-    if (!existing.has(name)) {
-      await pool.query(`ALTER TABLE restaurant_address_change_requests ADD COLUMN ${name} ${definition}`);
-      console.log(`[DB] Bổ sung cột ${name} cho yêu cầu đổi địa chỉ quán`);
-    }
-  }
-}
-
 function startDemoAutoResetWorker() {
   if (!isDemoModeEnabled()) return;
   if (process.env.ENABLE_DEMO_AUTO_RESET !== 'true') return;
@@ -701,35 +331,17 @@ function startDemoAutoResetWorker() {
   }, 10 * 60 * 1000);
 }
 
-async function ensureRefreshTokenRememberedColumn() {
-  const [rows] = await pool.query("SHOW COLUMNS FROM refresh_tokens LIKE 'is_remembered'");
-  if (!rows.length) {
-    console.log('[DB] Thêm cột is_remembered vào bảng refresh_tokens');
-    await pool.query(
-      "ALTER TABLE refresh_tokens ADD COLUMN is_remembered tinyint(1) DEFAULT NULL AFTER expires_at",
-    );
-  }
-}
-
 async function start() {
+  // No DDL at startup (Slice 7): schema is owned by database/migrations/
+  // via `npm run db:migrate`. Verify read-only and fail fast if behind.
   try {
     await verifyDbConnection();
-    await ensureRefreshTokenRememberedColumn();
-    await ensureOrderDeliveryTimestamp();
-    await ensureCheckoutIdempotencySchema();
-    await ensureUploadOwnershipSchema();
-    await ensureDeliveryNotificationType();
-    await ensureWalletTxReferenceUnique();
-    await ensureSuspensionColumn();
-    await ensureSuspensionReasonColumn();
-    await ensureVoucherSchema();
-    await ensurePaymentSchema();
-    await ensureOrderPaymentStates();
-    await ensureRestaurantBankColumns();
-    await ensureWave5Schema(pool);
-    await ensureRestaurantAddressChangeCoordinates();
-    await ensureHomePageSettings();
+    await assertRequiredSchema(pool);
   } catch (err) {
+    if (String(err?.message ?? '').startsWith('[DB] Required schema is missing')) {
+      console.error(err.message);
+      process.exit(1);
+    }
     console.error('[DB] Kết nối MySQL THẤT BẠI:', err.message);
     console.error(
       '[DB] Railway: service nomnom → Variables → MYSQL_URL = ${{MySQL.MYSQL_URL}} (internal). Xóa DB_PASSWORD copy tay.',

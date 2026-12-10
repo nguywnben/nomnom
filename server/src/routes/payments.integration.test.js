@@ -9,7 +9,6 @@ process.env.VNPAY_URL = process.env.VNPAY_URL || 'https://sandbox.vnpayment.vn/p
 process.env.VNPAY_RETURN_URL = process.env.VNPAY_RETURN_URL || 'http://localhost:5173/app/checkout/vnpay/return';
 
 const { default: pool } = await import('../db/pool.js');
-const { ensureWave5Schema } = await import('../lib/wave5Schema.js');
 const { default: paymentsRoutes } = await import('./payments.routes.js');
 const { signQueryParams } = await import('../lib/vnpay.js');
 
@@ -138,7 +137,6 @@ async function assertFailedPaymentState(seed) {
 }
 
 before(async () => {
-  await ensureWave5Schema(pool);
   const app = express();
   app.use(express.json());
   app.use('/api/v1/payments', paymentsRoutes);

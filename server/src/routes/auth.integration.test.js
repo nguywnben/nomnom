@@ -5,7 +5,6 @@ import bcrypt from 'bcrypt';
 import express from 'express';
 import pool from '../db/pool.js';
 import { hashToken } from '../lib/auth.js';
-import { ensureWave5Schema } from '../lib/wave5Schema.js';
 import authRoutes from './auth.routes.js';
 
 const GOOD_ORIGIN = 'http://localhost:5173';
@@ -80,7 +79,6 @@ async function deleteUser(userId) {
 }
 
 test('refresh cookie flow: attributes, CSRF/Origin gates, rotation, replay revocation, logout', async () => {
-  await ensureWave5Schema(pool);
   const { server, base } = await startTestServer();
   const { userId, email } = await createUser('flow');
   try {
@@ -233,7 +231,6 @@ test('refresh cookie flow: attributes, CSRF/Origin gates, rotation, replay revoc
 });
 
 test('two concurrent refreshes with the same token: one rotates, grace 401 for the other, session survives', async () => {
-  await ensureWave5Schema(pool);
   const { server, base } = await startTestServer();
   const { userId, email } = await createUser('race');
   try {
@@ -265,7 +262,6 @@ test('two concurrent refreshes with the same token: one rotates, grace 401 for t
 });
 
 test('suspended user loses API access on the next call', async () => {
-  await ensureWave5Schema(pool);
   const { server, base } = await startTestServer();
   const { userId, email } = await createUser('suspended');
   try {
