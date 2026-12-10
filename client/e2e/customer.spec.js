@@ -26,11 +26,23 @@ test.describe('Customer journey', () => {
     await expect(page.getByRole('heading', { level: 1 })).toBeVisible();
     await expectNoCriticalOrSeriousAxeViolations(page, 'customer restaurant');
 
-    // Add the first available dish: the card swaps to a quantity stepper.
-    const addButton = page.getByRole('button', { name: /Thêm .*vào giỏ/ }).first();
-    await expect(addButton).toBeEnabled();
-    const dishName = (await addButton.getAttribute('aria-label')).replace('Thêm ', '').replace(' vào giỏ', '');
-    await addButton.click();
+    // Add a dish (or bump quantity if the persisted cart already has it):
+    // either way the card must show its quantity stepper afterwards.
+    const addButton = page.locator('button[aria-label^="Thêm "][aria-label$=" vào giỏ"]:not([disabled])').first();
+    const increaseButton = page.getByRole('button', { name: /^Tăng số lượng / }).first();
+    // Wait for either affordance (fresh cart vs persisted cart), then act.
+    await page
+      .locator('button[aria-label^="Thêm "][aria-label$=" vào giỏ"]:not([disabled]), button[aria-label^="Tăng số lượng "]')
+      .first()
+      .waitFor({ state: 'visible', timeout: 15_000 });
+    let dishName;
+    if (await addButton.isVisible()) {
+      dishName = (await addButton.getAttribute('aria-label')).replace('Thêm ', '').replace(' vào giỏ', '');
+      await addButton.click();
+    } else {
+      dishName = (await increaseButton.getAttribute('aria-label')).replace('Tăng số lượng ', '');
+      await increaseButton.click();
+    }
     await expect(page.getByRole('button', { name: `Tăng số lượng ${dishName}` })).toBeVisible({
       timeout: 10_000,
     });
