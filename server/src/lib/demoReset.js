@@ -2,48 +2,18 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import mysql from 'mysql2/promise';
+import { getDirectConnectionConfig } from '../db/connectionConfig.js';
+import { FIRST_MANAGED_MIGRATION, runMigrations } from './migrator.js';
+
+export { getDirectConnectionConfig } from '../db/connectionConfig.js';
 
 const repositoryRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..', '..');
 const backupDirectory = path.join(repositoryRoot, 'backups');
 const fallbackSqlPath = path.join(repositoryRoot, 'database', 'nomnom.sql');
+const migrationsDirectory = path.join(repositoryRoot, 'database', 'migrations');
 
 let lastResetTimestamp = null;
 let isResetting = false;
-
-export function getDirectConnectionConfig() {
-  const url = process.env.MYSQL_URL?.trim();
-  if (url?.startsWith('mysql://')) {
-    const parsed = new URL(url);
-    let ssl;
-    const sslParam = parsed.searchParams.get('ssl');
-    if (sslParam) {
-      try {
-        ssl = JSON.parse(sslParam);
-      } catch {
-        ssl = sslParam === 'true' ? {} : undefined;
-      }
-    } else if (parsed.hostname.includes('tidbcloud.com')) {
-      ssl = { minVersion: 'TLSv1.2', rejectUnauthorized: true };
-    }
-
-    return {
-      host: parsed.hostname,
-      port: Number(parsed.port || 3306),
-      user: decodeURIComponent(parsed.username),
-      password: decodeURIComponent(parsed.password),
-      database: parsed.pathname.replace(/^\//, ''),
-      ssl,
-    };
-  }
-
-  return {
-    host: process.env.MYSQLHOST?.trim() || process.env.DB_HOST?.trim() || 'localhost',
-    port: Number(process.env.MYSQLPORT || process.env.DB_PORT || 3306),
-    user: process.env.MYSQLUSER?.trim() || process.env.DB_USER?.trim() || 'root',
-    password: process.env.MYSQLPASSWORD ?? process.env.DB_PASSWORD ?? '',
-    database: process.env.MYSQLDATABASE?.trim() || process.env.DB_NAME?.trim() || 'nomnom',
-  };
-}
 
 export function resolveGoldenSeedPath() {
   if (fs.existsSync(backupDirectory)) {
@@ -89,9 +59,18 @@ export async function resetDemoDatabase() {
 
   try {
     console.log(`[Demo] Bắt đầu nạp lại dữ liệu mẫu từ ${path.basename(seedPath)}...`);
-    // The seed dump (database/nomnom.sql) already contains the full schema,
-    // including the former wave-5 tables; no DDL follows the reload.
     await connection.query(sql);
+    // A seed reload can drop the schema back to dump state (and leave
+    // schema_migrations rows out of sync). Clear runner-managed tracking
+    // rows, then re-apply migrations (idempotent) so the demo database
+    // always ends reset in a fully migrated, bootable state.
+    const [trackingTables] = await connection.query(
+      "SELECT 1 AS found FROM information_schema.TABLES WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'schema_migrations' LIMIT 1",
+    );
+    if (trackingTables.length > 0) {
+      await connection.query('DELETE FROM schema_migrations WHERE filename >= ?', [FIRST_MANAGED_MIGRATION]);
+    }
+    await runMigrations(connection, { migrationsDirectory });
     lastResetTimestamp = new Date().toISOString();
     console.log(`[Demo] Khôi phục dữ liệu mẫu hoàn tất lúc ${lastResetTimestamp}.`);
     return {

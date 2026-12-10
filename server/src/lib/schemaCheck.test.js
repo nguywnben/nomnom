@@ -11,7 +11,8 @@ import {
   collectMissingSchema,
 } from './schemaCheck.js';
 
-function stubQueryable({ missingTables = [], missingColumns = [], missingIndexes = [], enumTypes = {} } = {}) {
+function stubQueryable({ missingTables = [], missingColumns = [], missingIndexes = [], enumTypes = {}, uppercase = false } = {}) {
+  const shout = (value) => (uppercase ? String(value).toUpperCase() : value);
   const missingTableSet = new Set(missingTables);
   const missingColumnSet = new Set(missingColumns);
   const missingIndexSet = new Set(missingIndexes);
@@ -21,13 +22,13 @@ function stubQueryable({ missingTables = [], missingColumns = [], missingIndexes
     async query(sql, params) {
       queries.push(sql);
       if (sql.includes('FROM information_schema.TABLES')) {
-        return [REQUIRED_TABLES.filter((t) => !missingTableSet.has(t)).map((table_name) => ({ table_name }))];
+        return [REQUIRED_TABLES.filter((t) => !missingTableSet.has(t)).map((t) => ({ table_name: shout(t) }))];
       }
       if (sql.includes('FROM information_schema.STATISTICS')) {
         const rows = [];
         for (const [table, indexes] of Object.entries(REQUIRED_INDEXES)) {
           for (const index_name of indexes) {
-            if (!missingIndexSet.has(`${table}.${index_name}`)) rows.push({ table_name: table, index_name });
+            if (!missingIndexSet.has(`${table}.${index_name}`)) rows.push({ table_name: shout(table), index_name: shout(index_name) });
           }
         }
         return [rows];
@@ -41,7 +42,7 @@ function stubQueryable({ missingTables = [], missingColumns = [], missingIndexes
         const rows = [];
         for (const [table, columns] of Object.entries(REQUIRED_COLUMNS)) {
           for (const column_name of columns) {
-            if (!missingColumnSet.has(`${table}.${column_name}`)) rows.push({ table_name: table, column_name });
+            if (!missingColumnSet.has(`${table}.${column_name}`)) rows.push({ table_name: shout(table), column_name: shout(column_name) });
           }
         }
         return [rows];
@@ -58,6 +59,11 @@ const FULL_ENUMS = {
 
 test('collectMissingSchema returns nothing when the schema is complete', async () => {
   const missing = await collectMissingSchema(stubQueryable({ enumTypes: FULL_ENUMS }));
+  assert.deepEqual(missing, []);
+});
+
+test('collectMissingSchema is case-insensitive for information_schema names', async () => {
+  const missing = await collectMissingSchema(stubQueryable({ uppercase: true, enumTypes: FULL_ENUMS }));
   assert.deepEqual(missing, []);
 });
 

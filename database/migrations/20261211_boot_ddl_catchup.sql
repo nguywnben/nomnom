@@ -10,6 +10,11 @@
 -- some of these objects. MySQL DDL implicitly commits, so a migration that
 -- fails halfway can be re-run after fixing the cause.
 --
+-- Execution note: run via `npm run db:migrate` only. The CREATE PROCEDURE
+-- guards below need the CREATE ROUTINE privilege and do not work when this
+-- file is piped to the mysql CLI (no DELIMITER); they are also unsupported
+-- on TiDB. See docs/RELEASE_RUNBOOK.md section 3.
+--
 -- Rollback: see 20261211_boot_ddl_catchup_rollback.sql.
 
 -- ---------------------------------------------------------------------------
@@ -295,7 +300,7 @@ ALTER TABLE `notifications` MODIFY COLUMN `type` ENUM(
   'order_placed', 'order_accepted', 'order_ready', 'order_picked_up', 'order_delivering',
   'order_delivered', 'order_cancelled', 'payment_succeeded', 'payment_failed',
   'payout_status', 'kyc_status', 'system', 'late_payment_requires_refund'
-) NOT NULL;
+) CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci NOT NULL;
 
 -- ---------------------------------------------------------------------------
 -- Seed rows previously inserted at boot (INSERT IGNORE keeps this a no-op
@@ -303,10 +308,17 @@ ALTER TABLE `notifications` MODIFY COLUMN `type` ENUM(
 -- ---------------------------------------------------------------------------
 INSERT IGNORE INTO `home_page_settings` (`id`, `config_json`) VALUES (1, '{"hero":{"title":"Đói bụng? Đặt món ngay.","subtitle":"Khám phá món ngon giao siêu tốc từ các quán ăn hàng đầu quanh bạn.","imageUrl":"https://images.unsplash.com/photo-1504674900247-0877df9cc836?auto=format&fit=crop&w=1800&q=80"},"sections":[{"id":"cuisines","label":"Loại hình ẩm thực","isVisible":true,"sortOrder":1},{"id":"featured-dishes","label":"Món nổi bật từ nhiều quán","isVisible":true,"sortOrder":2},{"id":"nearby-dishes","label":"Các món gần bạn","isVisible":true,"sortOrder":3},{"id":"promos","label":"Banner chiến dịch","isVisible":true,"sortOrder":4},{"id":"trending","label":"Thịnh hành","isVisible":true,"sortOrder":5},{"id":"order-again","label":"Đặt lại món","isVisible":true,"sortOrder":6},{"id":"featured-restaurants","label":"Quán ăn nổi bật","isVisible":true,"sortOrder":7},{"id":"moods","label":"Theo tâm trạng","isVisible":true,"sortOrder":8},{"id":"partner","label":"Hợp tác với NomNom","isVisible":true,"sortOrder":9}],"moods":[{"id":"comfort","label":"Món ăn quen thuộc","subtitle":"Burger, mì Ý, mì ramen","imageUrl":"https://images.unsplash.com/photo-1568901346375-23c9450c58cd?auto=format&fit=crop&w=800&q=80","linkUrl":"/app/search?cuisine=american","isVisible":true,"sortOrder":1},{"id":"healthy","label":"Món ăn tốt cho sức khỏe","subtitle":"Rau xanh, ngũ cốc, protein","imageUrl":"https://images.unsplash.com/photo-1512621776951-a57141f2eefd?auto=format&fit=crop&w=800&q=80","linkUrl":"/app/search?cuisine=healthy","isVisible":true,"sortOrder":2},{"id":"sweet","label":"Món ngọt","subtitle":"Bánh ngọt, bánh donut, kem","imageUrl":"https://images.unsplash.com/photo-1551024601-bec78aea704b?auto=format&fit=crop&w=800&q=80","linkUrl":"/app/search?cuisine=bakery","isVisible":true,"sortOrder":3},{"id":"fast","label":"Ăn nhẹ","subtitle":"Sẵn sàng dưới 25 phút","imageUrl":"https://images.unsplash.com/photo-1565299585323-38d6b0865b47?auto=format&fit=crop&w=800&q=80","linkUrl":"/app/search?cuisine=mexican","isVisible":true,"sortOrder":4}]}');
 
+-- Seeded only on a database with no vouchers yet and an existing user 1
+-- (matches the old boot branch; avoids re-seeding admin-deleted codes and
+-- FK failures on non-demo databases).
 INSERT IGNORE INTO `vouchers` (`code`, `name`, `description`, `discount_type`, `discount_value`, `min_order_amount`, `max_discount_amount`, `starts_at`, `ends_at`, `status`, `created_by_user_id`)
-VALUES
-  ('NOMNOM15', 'NOMNOM15', 'Giảm 15%', 'percent', 15, 0, 250000, '2026-01-01 00:00:00', '2027-12-31 23:59:59', 'active', 1),
-  ('NEW50K', 'NEW50K', 'Giảm 50K', 'fixed', 50000, 200000, NULL, '2026-01-01 00:00:00', '2027-12-31 23:59:59', 'active', 1);
+SELECT seed.code, seed.name, seed.description, seed.discount_type, seed.discount_value, seed.min_order_amount, seed.max_discount_amount, seed.starts_at, seed.ends_at, seed.status, seed.created_by_user_id
+FROM (
+  SELECT 'NOMNOM15' AS code, 'NOMNOM15' AS name, 'Giảm 15%' AS description, 'percent' AS discount_type, 15 AS discount_value, 0 AS min_order_amount, 250000 AS max_discount_amount, '2026-01-01 00:00:00' AS starts_at, '2027-12-31 23:59:59' AS ends_at, 'active' AS status, 1 AS created_by_user_id
+  UNION ALL
+  SELECT 'NEW50K', 'NEW50K', 'Giảm 50K', 'fixed', 50000, 200000, NULL, '2026-01-01 00:00:00', '2027-12-31 23:59:59', 'active', 1
+) seed
+WHERE EXISTS (SELECT 1 FROM `users` WHERE `id` = 1) AND NOT EXISTS (SELECT 1 FROM `vouchers`);
 
 -- ---------------------------------------------------------------------------
 DROP PROCEDURE IF EXISTS `nn_add_column`;

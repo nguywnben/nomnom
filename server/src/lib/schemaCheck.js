@@ -63,6 +63,8 @@ async function queryRows(queryable, sql, params) {
   return rows;
 }
 
+const norm = (value) => String(value).toLowerCase();
+
 export async function collectMissingSchema(queryable) {
   const missing = [];
 
@@ -70,7 +72,9 @@ export async function collectMissingSchema(queryable) {
     queryable,
     "SELECT TABLE_NAME AS table_name FROM information_schema.TABLES WHERE TABLE_SCHEMA = DATABASE() AND TABLE_TYPE = 'BASE TABLE'",
   );
-  const existingTables = new Set(tableRows.map((row) => row.table_name));
+  // Normalize case: lower_case_table_names / driver casing must never cause
+  // false negatives against the (lowercase) required names below.
+  const existingTables = new Set(tableRows.map((row) => norm(row.table_name)));
   for (const table of REQUIRED_TABLES) {
     if (!existingTables.has(table)) missing.push(`table ${table}`);
   }
@@ -79,7 +83,7 @@ export async function collectMissingSchema(queryable) {
     queryable,
     'SELECT TABLE_NAME AS table_name, COLUMN_NAME AS column_name FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE()',
   );
-  const existingColumns = new Set(columnRows.map((row) => `${row.table_name}.${row.column_name}`));
+  const existingColumns = new Set(columnRows.map((row) => `${norm(row.table_name)}.${norm(row.column_name)}`));
   for (const [table, columns] of Object.entries(REQUIRED_COLUMNS)) {
     for (const column of columns) {
       if (!existingColumns.has(`${table}.${column}`)) missing.push(`column ${table}.${column}`);
@@ -90,7 +94,7 @@ export async function collectMissingSchema(queryable) {
     queryable,
     'SELECT TABLE_NAME AS table_name, INDEX_NAME AS index_name FROM information_schema.STATISTICS WHERE TABLE_SCHEMA = DATABASE()',
   );
-  const existingIndexes = new Set(indexRows.map((row) => `${row.table_name}.${row.index_name}`));
+  const existingIndexes = new Set(indexRows.map((row) => `${norm(row.table_name)}.${norm(row.index_name)}`));
   for (const [table, indexes] of Object.entries(REQUIRED_INDEXES)) {
     for (const index of indexes) {
       if (!existingIndexes.has(`${table}.${index}`)) missing.push(`index ${table}.${index}`);
@@ -104,7 +108,7 @@ export async function collectMissingSchema(queryable) {
       'SELECT COLUMN_TYPE AS column_type FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = ? AND COLUMN_NAME = ?',
       [table, column],
     );
-    const columnType = String(rows[0]?.column_type ?? '');
+    const columnType = norm(rows[0]?.column_type ?? '');
     for (const value of values) {
       if (!columnType.includes(`'${value}'`)) missing.push(`enum value ${qualified}='${value}'`);
     }

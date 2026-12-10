@@ -62,7 +62,19 @@ npm run db:migrate:status
   `database/nomnom.sql` đã phản ánh chúng; file catch-up và mọi file mới hơn
   được thực thi thật. Migration mới phải viết idempotent (DDL có guard).
 - `db:migrate:status` liệt kê applied/pending và cảnh báo checksum drift nếu
-  file đã áp bị sửa sau khi áp.
+  file đã áp bị sửa sau khi áp; status thoát mã khác 0 khi có drift (để CI bắt
+  lỗi). `db:migrate --strict` cũng dừng khi có drift; mặc định migrate chỉ
+  cảnh báo rồi chạy tiếp.
+- Lock có phạm vi theo database (`nomnom_db_migrate:<database>`), nên nhiều
+  database trên cùng một MySQL instance không chặn nhau.
+- Chỉ chạy migration qua `npm run db:migrate`; **không** pipe file vào
+  `mysql` CLI. Migration catch-up dùng `CREATE PROCEDURE` guard (cần quyền
+  `CREATE ROUTINE`, không hỗ trợ trên TiDB — với TiDB phải chạy migration
+  dạng guard bằng JS trên MySQL 8.4). Demo reset tự chạy lại migrator sau khi
+  nạp seed nên luôn kết thúc ở trạng thái đã migrate.
+- Khi tái sinh `database/nomnom.sql` từ database đã migrate (Slice 9): phải
+  kèm bảng `schema_migrations` **và các dòng của nó**, trừ khi mọi migration
+  đã idempotent — các file trước runner chưa idempotent và dựa vào baseline.
 - File `*_rollback.sql` là script rollback thủ công, không được runner tự áp.
   Migration đối soát tài chính chỉ tác động `order_code LIKE 'DEMO-%'`;
   rollback nằm tại `database/migrations/20260831_reconcile_demo_finance_rollback.sql`.
