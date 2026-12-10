@@ -285,7 +285,7 @@ async function processPaymentFailure(connection, payment, params) {
 
     await connection.query(
       `INSERT INTO notifications (user_id, type, title, body, link_url)
-       VALUES (?, 'order_updated', ?, ?, ?)`,
+       VALUES (?, 'payment_failed', ?, ?, ?)`,
       [
         payment.customer_id,
         notifTitle,
@@ -300,6 +300,10 @@ async function returnHandler(req, res, next) {
   const { config, missing } = paymentConfig();
   if (missing.length) {
     return res.status(503).json({ success: false, reason: 'VNPay is not configured.' });
+  }
+
+  if (!verifyQuerySignature(req.query, config.secret) || !validMerchant(req.query, config.tmnCode)) {
+    return res.status(400).json({ success: false, reason: 'Invalid signature or merchant.' });
   }
 
   const connection = await pool.getConnection();
@@ -320,11 +324,6 @@ async function returnHandler(req, res, next) {
     if (!payment) {
       await connection.rollback();
       return res.status(404).json({ success: false, reason: 'Payment not found.' });
-    }
-
-    if (!verifyQuerySignature(req.query, config.secret) || !validMerchant(req.query, config.tmnCode)) {
-      await connection.rollback();
-      return res.status(400).json({ success: false, reason: 'Invalid signature or merchant.' });
     }
 
     if (Math.round(Number(payment.amount) * 100) !== Number(req.query.vnp_Amount)) {
