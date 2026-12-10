@@ -25,8 +25,28 @@ test.describe('Drawer dialog (merchant mobile nav)', () => {
     });
     expect(focusInsideDialog).toBe(true);
 
+    // Focus trap: Tab from the last control wraps to the first.
+    const wrapped = await page.evaluate(async () => {
+      const panel = document.querySelector('[role="dialog"]');
+      const focusables = [...panel.querySelectorAll('a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled])')]
+        .filter((el) => el.offsetParent !== null);
+      focusables[focusables.length - 1]?.focus();
+      return true;
+    });
+    expect(wrapped).toBe(true);
+    await page.keyboard.press('Tab');
+    const focusWrappedToFirst = await page.evaluate(() => {
+      const panel = document.querySelector('[role="dialog"]');
+      const focusables = [...panel.querySelectorAll('a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled])')]
+        .filter((el) => el.offsetParent !== null);
+      return document.activeElement === focusables[0];
+    });
+    expect(focusWrappedToFirst).toBe(true);
+
     await page.keyboard.press('Escape');
     await expect(page.getByRole('dialog')).toBeHidden();
+    // Focus restored to the invoker.
+    await expect(page.getByRole('button', { name: 'Mở danh mục' })).toBeFocused();
   });
 });
 
