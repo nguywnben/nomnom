@@ -54,4 +54,8 @@ test('shutdown timeout is bounded', () => {
   assert.equal(normalizeShutdownTimeoutMs('2000'), 2000);
   assert.equal(normalizeShutdownTimeoutMs('999999'), 120_000);
   assert.equal(normalizeShutdownTimeoutMs('nope'), 15_000);
+  // Zero/negative budgets would time out every shutdown instantly.
+  assert.equal(normalizeShutdownTimeoutMs('0'), 1_000);
+  assert.equal(normalizeShutdownTimeoutMs('-5'), 1_000);
+  assert.equal(normalizeShutdownTimeoutMs('500'), 1_000);
 });

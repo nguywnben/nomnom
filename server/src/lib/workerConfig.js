@@ -55,6 +55,8 @@ export function normalizeRefundDeadlineMs(value) {
 }
 
 export function normalizeShutdownTimeoutMs(value, fallback = 15_000) {
-  const safeFallback = Number.isInteger(fallback) ? Math.min(120_000, Math.max(0, fallback)) : 15_000;
-  return parseBoundedInt(value, { fallback: safeFallback, min: 0, max: 120_000 });
+  // Minimum 1000ms: a zero/negative budget would make every shutdown an
+  // immediate timeout (exit 1) even when stop itself is instant.
+  const safeFallback = Number.isInteger(fallback) ? Math.min(120_000, Math.max(1_000, fallback)) : 15_000;
+  return parseBoundedInt(value, { fallback: safeFallback, min: 1_000, max: 120_000 });
 }

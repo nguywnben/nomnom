@@ -366,8 +366,10 @@ export async function runWorkerTick({
         result.stoppedEarly = true;
         continue;
       }
-      const connection = await pool.getConnection();
+      let connection = null;
+      let mustDestroy = false;
       try {
+        connection = await pool.getConnection();
         await connection.beginTransaction();
         const count = await sweep.run(connection, { batchSize, logger, tickId });
         await connection.commit();
@@ -377,7 +379,15 @@ export async function runWorkerTick({
           'worker sweep completed',
         );
       } catch (error) {
-        await connection.rollback().catch(() => {});
+        if (connection) {
+          try {
+            await connection.rollback();
+          } catch {
+            // Session state is unknown after a failed rollback; never
+            // return it to the pool for reuse.
+            mustDestroy = true;
+          }
+        }
         result.errors += 1;
         result.sweeps[sweep.name] = { status: 'failed', error: error?.message ?? String(error) };
         logger.error(
@@ -385,7 +395,10 @@ export async function runWorkerTick({
           'worker sweep failed and was rolled back; continuing tick',
         );
       } finally {
-        connection.release();
+        if (connection) {
+          if (mustDestroy && typeof connection.destroy === 'function') connection.destroy();
+          else connection.release();
+        }
       }
     }
 
@@ -397,6 +410,7 @@ export async function runWorkerTick({
           limit: refundLimit,
           deadlineMs: refundDeadlineMs,
           pool,
+          shouldStop,
         });
         result.refund = { status: 'ok', summary };
         logger.info(
@@ -410,6 +424,7 @@ export async function runWorkerTick({
             escalated: summary?.escalated ?? 0,
             errorCount: summary?.errors?.length ?? 0,
             truncated: Boolean(summary?.truncated),
+            stoppedEarly: Boolean(summary?.stoppedEarly),
             notConfigured: Boolean(summary?.notConfigured),
           },
           'refund reconciliation sweep completed',
@@ -439,15 +454,26 @@ export async function runWorkerTick({
     );
     return result;
   } finally {
+    let mustDestroyLease = false;
     if (lockName && result.leased) {
-      await releaseWorkerLease(leaseConnection, lockName).catch((error) => {
+      try {
+        await releaseWorkerLease(leaseConnection, lockName);
+      } catch (error) {
+        // The session may still hold the advisory lock; destroying it
+        // frees the lock now instead of parking a locked session in the
+        // pool where later ticks would contend with a phantom holder.
+        mustDestroyLease = true;
         logger.warn(
           { event: 'worker.lease_release_failed', tickId, lockName, error: error?.message ?? String(error) },
-          'worker lease release failed; lock frees when the session ends',
+          'worker lease release failed; destroying the lease connection',
         );
-      });
+      }
     }
-    leaseConnection.release();
+    if (mustDestroyLease && typeof leaseConnection.destroy === 'function') {
+      leaseConnection.destroy();
+    } else {
+      leaseConnection.release();
+    }
   }
 }
 

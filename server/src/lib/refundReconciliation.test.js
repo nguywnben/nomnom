@@ -7,6 +7,7 @@ import {
   MIN_MANUAL_RECONCILE_INTERVAL_MS,
   MAX_REFUND_RECONCILE_ATTEMPTS,
   nextReconcileAt,
+  reconcileDueRefunds,
   reconcileDelayMs,
   REFUND_RECONCILE_GRACE_MS,
   resolveRefundGatewayConfig,
@@ -94,4 +95,27 @@ test('QueryDR consistency requires command, merchant, txn ref, and amount to mat
   assert.equal(isQueryDrResponseConsistent({ ...base, vnp_TransactionNo: '' }, { ...expected, requireTransactionNo: true }), false);
   assert.equal(isQueryDrResponseConsistent({ ...base, vnp_TransactionNo: '' }, expected), true);
   assert.equal(MIN_MANUAL_RECONCILE_INTERVAL_MS, 15 * 1000);
+});
+
+test('due-refund sweep stops starting new attempts when shouldStop flips', async () => {
+  const pool = {
+    query: async (sql) => {
+      if (sql.includes('SELECT id FROM payment_refunds')) return [[{ id: 1 }, { id: 2 }, { id: 3 }]];
+      // Snapshot lookup inside reconcileInitiatedRefund finds nothing.
+      return [[]];
+    },
+  };
+  let checks = 0;
+  const summary = await reconcileDueRefunds({
+    pool,
+    config: { tmnCode: 'TMN1' },
+    shouldStop: () => {
+      checks += 1;
+      return checks > 2;
+    },
+  });
+
+  assert.equal(summary.checked, 2);
+  assert.equal(summary.stoppedEarly, true);
+  assert.equal(summary.truncated, true);
 });

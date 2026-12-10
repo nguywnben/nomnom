@@ -29,7 +29,7 @@ import {
 } from './lib/workerConfig.js';
 import { normalizeWorkerBatchSize } from './lib/workerBatch.js';
 import { createWorkerLogger, defaultInstanceId } from './lib/workerLog.js';
-import { runWorkerTick, startOrderLifecycleWorker } from './workers/orderLifecycleWorker.js';
+import { createOrderLifecycleWorker, startOrderLifecycleWorker } from './workers/orderLifecycleWorker.js';
 
 export const WORKER_ENTRY_POINT = 'standalone-worker';
 
@@ -41,6 +41,16 @@ export function workerOptionsFromEnv(env = process.env) {
     refundDeadlineMs: normalizeRefundDeadlineMs(env.WORKER_REFUND_DEADLINE_MS),
     shutdownTimeoutMs: normalizeShutdownTimeoutMs(env.SHUTDOWN_TIMEOUT_MS),
   };
+}
+
+/**
+ * `--once` exit mapping: a contended tick (another worker held the
+ * lease) is a clean skip (0); any sweep failure or a fatal tick error
+ * is 1 so cron/alerting can surface it.
+ */
+export function resolveOnceExitCode(result) {
+  if (!result || result.fatal) return 1;
+  return result.errors > 0 ? 1 : 0;
 }
 
 async function main() {
@@ -62,20 +72,28 @@ async function main() {
   }
 
   if (once) {
-    const result = await runWorkerTick({
+    const handle = createOrderLifecycleWorker({
       pool,
       logger,
       instanceId,
+      intervalMs: options.intervalMs,
       batchSize: options.batchSize,
       refundLimit: options.refundLimit,
       refundDeadlineMs: options.refundDeadlineMs,
-    }).catch((error) => {
-      logger.error(
-        { event: 'worker.tick_failed', error: error?.message ?? String(error), code: error?.code },
-        'single worker tick failed',
-      );
-      return { leased: false, fatal: error?.message ?? String(error), errors: 1, sweeps: {}, refund: { status: 'skipped' } };
+      immediate: false,
     });
+    // `--once` gets the same graceful signal handling as loop mode:
+    // SIGTERM finishes the in-flight sweep, stops starting new refund
+    // attempts, releases the lease, and exits 0 (1 on timeout/failure).
+    installSignalShutdown({
+      logger,
+      timeoutMs: options.shutdownTimeoutMs,
+      run: async () => {
+        await handle.stop();
+        await pool.end();
+      },
+    });
+    const result = await handle.tickNow();
     logger.info(
       {
         event: 'worker.once_completed',
@@ -87,9 +105,7 @@ async function main() {
       'single worker tick completed',
     );
     await pool.end().catch(() => {});
-    // Contended (--once while another worker ticks) is a clean skip, not
-    // a failure; sweep errors and fatal errors exit non-zero for cron.
-    process.exitCode = result.fatal || result.errors > 0 ? 1 : 0;
+    process.exitCode = resolveOnceExitCode(result);
     return;
   }
 

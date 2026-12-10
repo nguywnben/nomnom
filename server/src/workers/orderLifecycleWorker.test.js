@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict';
+import { EventEmitter } from 'node:events';
 import test from 'node:test';
 
+import { installSignalShutdown } from '../lib/gracefulShutdown.js';
 import { createWorkerLogger } from '../lib/workerLog.js';
 import {
   ORDER_LIFECYCLE_SWEEPS,
@@ -34,9 +36,18 @@ function sweepKey(sql) {
   return null;
 }
 
-function createFakePool({ sweepRows = {}, failOn = null, failHeartbeat = false, gate = null } = {}) {
+function createFakePool({
+  sweepRows = {},
+  failOn = null,
+  failHeartbeat = false,
+  gate = null,
+  failConnectionOnCall = null,
+  failReleaseLock = false,
+  failRollback = false,
+} = {}) {
   const state = { holder: null, connections: [], heartbeats: [], lockCalls: [] };
   let nextId = 1;
+  let connectionCalls = 0;
 
   class FakeConnection {
     constructor() {
@@ -63,6 +74,7 @@ function createFakePool({ sweepRows = {}, failOn = null, failHeartbeat = false, 
         return [[{ locked: 0 }]];
       }
       if (sql.includes('RELEASE_LOCK')) {
+        if (failReleaseLock) throw new Error('release lock failed');
         if (state.holder === this.id) state.holder = null;
         return [[{ released: 1 }]];
       }
@@ -93,15 +105,24 @@ function createFakePool({ sweepRows = {}, failOn = null, failHeartbeat = false, 
 
     async rollback() {
       this.tx.push('rollback');
+      if (failRollback) throw new Error('rollback failed');
     }
 
     release() {
       this.tx.push('release');
     }
+
+    destroy() {
+      this.tx.push('destroy');
+    }
   }
 
   const pool = {
-    getConnection: async () => new FakeConnection(),
+    getConnection: async () => {
+      connectionCalls += 1;
+      if (failConnectionOnCall === connectionCalls) throw new Error('connection refused');
+      return new FakeConnection();
+    },
     query: async (sql, params) => new FakeConnection().query(sql, params),
   };
   return { pool, state };
@@ -287,4 +308,136 @@ test('loop tick failure is captured instead of rejecting', async () => {
   const result = await worker.tickNow();
   assert.equal(result.fatal, 'db down');
   assert.ok(events().some((e) => e.event === 'worker.tick_failed'));
+});
+
+// Mimics the real reconcileDueRefunds loop contract: check shouldStop
+// before starting each attempt; the first attempt can be gated to
+// simulate an in-flight QueryDR call.
+function refundStubWithStop(gate = null) {
+  const state = { attemptsStarted: 0 };
+  const fn = async ({ shouldStop } = {}) => {
+    const summary = { checked: 0, succeeded: 0, failed: 0, stillPending: 0, escalated: 0, errors: [], truncated: false, stoppedEarly: false };
+    for (const id of [1, 2, 3]) {
+      if (shouldStop?.()) {
+        summary.stoppedEarly = true;
+        summary.truncated = true;
+        break;
+      }
+      state.attemptsStarted += 1;
+      if (gate && state.attemptsStarted === 1) await gate.promise;
+      summary.checked += 1;
+      summary.stillPending += 1;
+      void id;
+    }
+    return summary;
+  };
+  fn.state = state;
+  return fn;
+}
+
+function manualTimers() {
+  return {
+    setInterval: () => 7,
+    clearInterval: () => {},
+  };
+}
+
+test('stop during the refund sweep starts no new refund attempts', async () => {
+  const gate = deferred();
+  const { pool, state } = createFakePool();
+  const { logger } = capturingLogger();
+  const reconcile = refundStubWithStop(gate);
+  const worker = createOrderLifecycleWorker({
+    pool, logger, instanceId: 'a:1', reconcileDueRefundsFn: reconcile, timers: manualTimers(),
+  });
+  worker.start();
+
+  const tickPromise = worker.tickNow();
+  await waitFor(() => reconcile.state.attemptsStarted === 1);
+  const stopPromise = worker.stop();
+  gate.resolve();
+  const result = await tickPromise;
+  await stopPromise;
+
+  assert.equal(reconcile.state.attemptsStarted, 1);
+  assert.equal(result.refund.status, 'ok');
+  assert.equal(result.refund.summary.stoppedEarly, true);
+  assert.equal(state.holder, null, 'lease released after refund-sweep stop');
+});
+
+test('SIGTERM during the refund sweep exits 0 within the shutdown budget', async () => {
+  const gate = deferred();
+  const { pool, state } = createFakePool();
+  const { logger } = capturingLogger();
+  const reconcile = refundStubWithStop(gate);
+  const worker = createOrderLifecycleWorker({
+    pool, logger, instanceId: 'a:1', reconcileDueRefundsFn: reconcile, timers: manualTimers(),
+  });
+  worker.start();
+
+  const emitter = new EventEmitter();
+  const shutdownEvents = [];
+  const exits = [];
+  const shutdown = installSignalShutdown({
+    emitter,
+    logger: { info: (f) => shutdownEvents.push(f), warn: (f) => shutdownEvents.push(f), error: (f) => shutdownEvents.push(f) },
+    timeoutMs: 5_000,
+    run: async () => {
+      await worker.stop();
+    },
+    exitFn: (code) => exits.push(code),
+  });
+
+  const tickPromise = worker.tickNow();
+  await waitFor(() => reconcile.state.attemptsStarted === 1);
+  emitter.emit('SIGTERM');
+  gate.resolve();
+  await tickPromise;
+  await waitFor(() => exits.length === 1);
+
+  assert.deepEqual(exits, [0], 'clean exit, not shutdown_timeout');
+  assert.ok(shutdownEvents.some((e) => e.event === 'shutdown_completed'));
+  assert.equal(reconcile.state.attemptsStarted, 1);
+  assert.equal(state.holder, null);
+  shutdown.dispose();
+});
+
+test('mid-tick connection failure marks one sweep failed and continues', async () => {
+  // getConnection calls: 1=lease, 2=expire sweep, 3=delivering sweep (fails).
+  const { pool } = createFakePool({ failConnectionOnCall: 3 });
+  const { logger } = capturingLogger();
+  const reconcile = refundStub();
+
+  const result = await runWorkerTick({ pool, logger, instanceId: 'a:1', reconcileDueRefundsFn: reconcile });
+
+  assert.equal(result.sweeps.expire_unpaid_orders.status, 'ok');
+  assert.equal(result.sweeps.auto_complete_delivering.status, 'failed');
+  assert.equal(result.sweeps.cancel_unaccepted_placed.status, 'ok');
+  assert.equal(result.sweeps.cancel_overnight.status, 'ok');
+  assert.equal(result.refund.status, 'ok');
+  assert.equal(reconcile.calls.length, 1);
+});
+
+test('failed lease release destroys the lease connection instead of pooling it', async () => {
+  const { pool, state } = createFakePool({ failReleaseLock: true });
+  const { logger, events } = capturingLogger();
+
+  const result = await runWorkerTick({ pool, logger, instanceId: 'a:1', reconcileDueRefundsFn: refundStub() });
+
+  assert.equal(result.leased, true);
+  const leaseConn = state.connections.find((c) => c.queries.some((q) => q.sql.includes('RELEASE_LOCK')));
+  assert.ok(leaseConn.tx.includes('destroy'), 'lease connection destroyed');
+  assert.ok(!leaseConn.tx.includes('release'), 'locked session not returned to pool');
+  assert.ok(events().some((e) => e.event === 'worker.lease_release_failed'));
+});
+
+test('failed sweep rollback destroys the sweep connection', async () => {
+  const { pool, state } = createFakePool({ failOn: 'INTERVAL 10 MINUTE', failRollback: true });
+  const { logger } = capturingLogger();
+
+  const result = await runWorkerTick({ pool, logger, instanceId: 'a:1', reconcileDueRefundsFn: refundStub() });
+
+  assert.equal(result.sweeps.cancel_unaccepted_placed.status, 'failed');
+  const conn = connectionForSweep(state, 'INTERVAL 10 MINUTE');
+  assert.deepEqual(conn.tx, ['begin', 'rollback', 'destroy']);
 });

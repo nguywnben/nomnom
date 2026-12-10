@@ -200,16 +200,17 @@ async function start() {
     process.exit(1);
   }
 
-  // Graceful shutdown (Slice 8): stop the inline/demo workers (awaiting
-  // any in-flight tick/reset), close HTTP, then end the pool. Bounded
-  // by SHUTDOWN_TIMEOUT_MS; a second signal forces exit.
+  // Graceful shutdown (Slice 8): close HTTP first so no new work is
+  // accepted, then stop the inline/demo workers (awaiting any in-flight
+  // tick/reset), then end the pool. Bounded by SHUTDOWN_TIMEOUT_MS; a
+  // second signal forces exit.
   installSignalShutdown({
     logger: workerLogger,
     timeoutMs: normalizeShutdownTimeoutMs(process.env.SHUTDOWN_TIMEOUT_MS),
     run: async () => {
+      if (httpServer) await closeHttpServer(httpServer);
       await inlineWorker?.stop();
       await demoWorker?.stop();
-      if (httpServer) await closeHttpServer(httpServer);
       await pool.end();
     },
   });
