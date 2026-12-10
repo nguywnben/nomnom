@@ -6,6 +6,44 @@ const ACCESS_TTL = process.env.JWT_ACCESS_TTL ?? '15m';
 const REFRESH_DAYS = Number(process.env.JWT_REFRESH_DAYS ?? 30);
 const REFRESH_SESSION_DAYS = Number(process.env.JWT_REFRESH_SESSION_DAYS ?? 1);
 
+const WEAK_JWT_SECRETS = new Set(['dev-nomnom-change-me', 'change-me-in-production']);
+
+export function isProductionEnv(env = process.env) {
+  const nodeEnv = String(env?.NODE_ENV ?? '').trim().toLowerCase();
+  return nodeEnv === 'production' || nodeEnv === 'prod';
+}
+
+/** Fail fast at boot: production must never sign tokens with a weak/default secret. */
+export function assertJwtSecretStrong(env = process.env) {
+  if (!isProductionEnv(env)) return;
+  const secret = String(env?.JWT_SECRET ?? '');
+  if (!secret || WEAK_JWT_SECRETS.has(secret) || secret.length < 32) {
+    const error = new Error(
+      'JWT_SECRET không hợp lệ cho production: đặt biến môi trường JWT_SECRET dài tối thiểu 32 ký tự và không dùng giá trị mặc định.',
+    );
+    error.status = 500;
+    error.code = 'JWT_SECRET_WEAK';
+    throw error;
+  }
+}
+
+/**
+ * True khi tài khoản được phép dùng API ngay lúc này. Suspension hết hạn
+ * được coi là active (caller sẽ khôi phục trạng thái trong DB nếu cần).
+ */
+export function isUserActive(user, now = new Date()) {
+  if (!user) return false;
+  if (user.status === 'active') return true;
+  if (user.status === 'suspended' && user.suspension_expires_at) {
+    return new Date(user.suspension_expires_at) <= now;
+  }
+  return false;
+}
+
+export function refreshMaxAgeSeconds(remember = true) {
+  return (remember ? REFRESH_DAYS : REFRESH_SESSION_DAYS) * 86400;
+}
+
 export function signAccessToken(user, roles) {
   return jwt.sign(
     {

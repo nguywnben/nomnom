@@ -30,7 +30,11 @@ import { canAutomaticallyCancelOrder } from './lib/orderExpiry.js';
 import { normalizeWorkerBatchSize } from './lib/workerBatch.js';
 import pool, { verifyDbConnection } from './db/pool.js';
 import { createRateLimiter, securityHeaders } from './middleware/security.js';
+import { assertJwtSecretStrong } from './lib/auth.js';
+import { assertCookieConfig } from './lib/cookies.js';
 
+assertJwtSecretStrong();
+assertCookieConfig();
 assertDemoModeAllowedInProduction();
 
 const app = express();
@@ -656,9 +660,20 @@ function startDemoAutoResetWorker() {
   }, 10 * 60 * 1000);
 }
 
+async function ensureRefreshTokenRememberedColumn() {
+  const [rows] = await pool.query("SHOW COLUMNS FROM refresh_tokens LIKE 'is_remembered'");
+  if (!rows.length) {
+    console.log('[DB] Thêm cột is_remembered vào bảng refresh_tokens');
+    await pool.query(
+      "ALTER TABLE refresh_tokens ADD COLUMN is_remembered tinyint(1) DEFAULT NULL AFTER expires_at",
+    );
+  }
+}
+
 async function start() {
   try {
     await verifyDbConnection();
+    await ensureRefreshTokenRememberedColumn();
     await ensureOrderDeliveryTimestamp();
     await ensureCheckoutIdempotencySchema();
     await ensureUploadOwnershipSchema();

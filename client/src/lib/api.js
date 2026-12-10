@@ -1,8 +1,9 @@
 import {
   clearTokens,
   getAccessToken,
-  getRefreshToken,
+  getCsrfToken,
   saveTokens,
+  setCsrfToken,
 } from './authStorage.js';
 import { getHomeViewerId } from './homeViewer.js';
 import { unwrapAdminCuisine, unwrapAdminCuisines } from './adminCuisines.js';
@@ -11,26 +12,106 @@ const API_BASE = import.meta.env.VITE_API_URL ?? (import.meta.env.DEV ? 'http://
 
 let refreshInFlight = null;
 
-async function tryRefresh() {
-  const refreshToken = getRefreshToken();
-  if (!refreshToken) return false;
+// Các endpoint tự cấp/thu hồi phiên: 401 ở đây không được kích hoạt silent refresh.
+// logout-all cố ý KHÔNG nằm trong danh sách: access token hết hạn phải được
+// refresh rồi thử lại một lần thay vì báo lỗi cứng.
+const NO_REFRESH_PATHS = [
+  '/api/v1/auth/login',
+  '/api/v1/auth/refresh',
+  '/api/v1/auth/logout',
+  '/api/v1/auth/register/',
+  '/api/v1/auth/forgot-password/',
+];
 
+// Endpoint chưa có phiên cookie nào: gọi GET /auth/csrf trước chỉ tốn một 401.
+const NO_ENSURE_CSRF_PATHS = [
+  '/api/v1/auth/login',
+  '/api/v1/auth/register/',
+  '/api/v1/auth/forgot-password/',
+];
+
+function shouldAutoRefresh(path) {
+  return !NO_REFRESH_PATHS.some((prefix) => path.startsWith(prefix));
+}
+
+function isMutating(options) {
+  const method = String(options.method ?? 'GET').toUpperCase();
+  return method !== 'GET' && method !== 'HEAD';
+}
+
+function buildAuthHeaders(options, csrfToken) {
+  const headers = {
+    Accept: 'application/json',
+    ...options.headers,
+  };
+  const token = getAccessToken();
+  if (token) headers.Authorization = `Bearer ${token}`;
+  if (isMutating(options)) {
+    const csrf = csrfToken ?? getCsrfToken();
+    if (csrf && !('X-CSRF-Token' in headers)) headers['X-CSRF-Token'] = csrf;
+  }
+  return headers;
+}
+
+let csrfFetchInFlight = null;
+
+/**
+ * Lấy CSRF token từ GET /auth/csrf (cookie tự gửi kèm). Cần khi document.cookie
+ * không chứa nomnom_csrf: deployment cross-host hoặc cookie bị evict.
+ */
+async function fetchCsrfFromEndpoint({ force = false } = {}) {
+  const known = getCsrfToken();
+  if (known && !force) return known;
+  if (!csrfFetchInFlight) {
+    csrfFetchInFlight = (async () => {
+      const res = await fetch(`${API_BASE}/api/v1/auth/csrf`, {
+        credentials: 'include',
+        headers: { Accept: 'application/json' },
+      });
+      if (!res.ok) return null;
+      const data = await res.json().catch(() => ({}));
+      if (data.csrfToken) setCsrfToken(data.csrfToken);
+      return data.csrfToken ?? null;
+    })().finally(() => {
+      csrfFetchInFlight = null;
+    });
+  }
+  return csrfFetchInFlight;
+}
+
+async function ensureCsrfToken() {
+  return getCsrfToken() ?? fetchCsrfFromEndpoint();
+}
+
+async function postRefresh(csrfToken) {
+  const headers = {
+    Accept: 'application/json',
+    'Content-Type': 'application/json',
+  };
+  if (csrfToken) headers['X-CSRF-Token'] = csrfToken;
+  return fetch(`${API_BASE}/api/v1/auth/refresh`, {
+    method: 'POST',
+    credentials: 'include',
+    headers,
+  });
+}
+
+async function tryRefresh() {
   if (!refreshInFlight) {
     refreshInFlight = (async () => {
-      const res = await fetch(`${API_BASE}/api/v1/auth/refresh`, {
-        method: 'POST',
-        headers: {
-          Accept: 'application/json',
-          'Content-Type': 'application/json',
-        },
-        body: JSON.stringify({ refreshToken }),
-      });
+      let csrf = await ensureCsrfToken();
+      let res = await postRefresh(csrf);
+      if (res.status === 403) {
+        // CSRF cookie bị evict hoặc lệch với bản trong bộ nhớ: cấp lại rồi thử một lần.
+        csrf = await fetchCsrfFromEndpoint({ force: true });
+        res = await postRefresh(csrf);
+      }
       if (!res.ok) {
         clearTokens();
         return false;
       }
       const data = await res.json();
-      saveTokens(data.accessToken, data.refreshToken);
+      saveTokens(data.accessToken, { csrfToken: data.csrfToken });
       return true;
     })().finally(() => {
       refreshInFlight = null;
@@ -40,20 +121,20 @@ async function tryRefresh() {
 }
 
 export async function apiFetch(path, options = {}, { retry = true } = {}) {
-  const headers = {
-    Accept: 'application/json',
-    ...options.headers,
-  };
-  const token = getAccessToken();
-  if (token) headers.Authorization = `Bearer ${token}`;
+  let csrfToken = getCsrfToken();
+  if (isMutating(options) && !csrfToken && !NO_ENSURE_CSRF_PATHS.some((p) => path.startsWith(p))) {
+    csrfToken = await ensureCsrfToken();
+  }
+  const headers = buildAuthHeaders(options, csrfToken);
+  const fetchOptions = { credentials: 'include', ...options, headers };
 
-  let res = await fetch(`${API_BASE}${path}`, { ...options, headers });
+  let res = await fetch(`${API_BASE}${path}`, fetchOptions);
 
-  if (res.status === 401 && retry && getRefreshToken()) {
+  if (res.status === 401 && retry && shouldAutoRefresh(path)) {
     const refreshed = await tryRefresh();
     if (refreshed) {
-      const nextHeaders = { ...headers, Authorization: `Bearer ${getAccessToken()}` };
-      res = await fetch(`${API_BASE}${path}`, { ...options, headers: nextHeaders });
+      const nextHeaders = buildAuthHeaders(options);
+      res = await fetch(`${API_BASE}${path}`, { ...fetchOptions, headers: nextHeaders });
     }
   }
 
@@ -109,7 +190,7 @@ export function uploadImageApi(file, folder) {
   });
 }
 
-/** @returns {Promise<{ accessToken, refreshToken, expiresIn, user }>} */
+/** @returns {Promise<{ accessToken, expiresIn, user }>} — refresh token nằm trong HttpOnly cookie. */
 export function loginApi(email, password, rememberMe = true) {
   return apiPost('/api/v1/auth/login', { email, password, rememberMe });
 }
@@ -194,8 +275,7 @@ export function fetchMe() {
 }
 
 export function logoutApi() {
-  const refreshToken = getRefreshToken();
-  return apiPost('/api/v1/auth/logout', refreshToken ? { refreshToken } : {}).catch(() => ({}));
+  return apiPost('/api/v1/auth/logout', {}).catch(() => ({}));
 }
 
 export function logoutAllApi() {

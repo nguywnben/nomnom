@@ -1,62 +1,93 @@
+// Access token chỉ sống trong bộ nhớ (mất khi reload, silent refresh bằng
+// HttpOnly cookie sẽ cấp lại). Refresh token không bao giờ vào Web Storage.
 const KEY_ACCESS = 'nomnom_access_token';
 const KEY_REFRESH = 'nomnom_refresh_token';
 const KEY_REMEMBER_PREF = 'nomnom_remember_login';
+export const CSRF_COOKIE_NAME = 'nomnom_csrf';
 
-function storeForRemember(remember) {
-  return remember ? localStorage : sessionStorage;
+let memoryAccessToken = null;
+// CSRF token giữ trong bộ nhớ: cookie nomnom_csrf là host-only của API host nên
+// cross-host (Vercel→Railway) document.cookie không đọc được. Server trả token
+// trong JSON login/refresh và qua GET /auth/csrf để client lưu tại đây.
+let memoryCsrfToken = null;
+
+function hasStorage(storage) {
+  return typeof storage !== 'undefined' && storage !== null;
 }
 
-/** Đọc token từ storage đang có phiên (local hoặc session). */
-function activeStore() {
-  if (localStorage.getItem(KEY_ACCESS) || localStorage.getItem(KEY_REFRESH)) {
-    return localStorage;
+export function getRememberLoginPref() {
+  if (!hasStorage(globalThis.localStorage)) return true;
+  return globalThis.localStorage.getItem(KEY_REMEMBER_PREF) !== '0';
+}
+
+export function setRememberLoginPref(remember) {
+  if (!hasStorage(globalThis.localStorage)) return;
+  globalThis.localStorage.setItem(KEY_REMEMBER_PREF, remember ? '1' : '0');
+}
+
+export function getAccessToken() {
+  return memoryAccessToken;
+}
+
+export function setAccessToken(accessToken) {
+  memoryAccessToken = accessToken ?? null;
+}
+
+/** Xóa token kiểu cũ (trước Slice 3) khỏi cả hai storage. */
+export function purgeLegacyTokens() {
+  for (const storage of [globalThis.localStorage, globalThis.sessionStorage]) {
+    if (!hasStorage(storage)) continue;
+    try {
+      storage.removeItem(KEY_ACCESS);
+      storage.removeItem(KEY_REFRESH);
+    } catch {
+      // Storage không khả dụng (private mode…) — bỏ qua.
+    }
   }
-  if (sessionStorage.getItem(KEY_ACCESS) || sessionStorage.getItem(KEY_REFRESH)) {
-    return sessionStorage;
+}
+
+/**
+ * Lưu access token vào bộ nhớ.
+ * @param {string} accessToken
+ * @param {{ remember?: boolean }} [opts]
+ */
+export function saveTokens(accessToken, { remember = true, csrfToken } = {}) {
+  purgeLegacyTokens();
+  setRememberLoginPref(remember);
+  memoryAccessToken = accessToken ?? null;
+  if (csrfToken) memoryCsrfToken = csrfToken;
+}
+
+export function setCsrfToken(csrfToken) {
+  memoryCsrfToken = csrfToken ?? null;
+}
+
+export function clearTokens() {
+  memoryAccessToken = null;
+  memoryCsrfToken = null;
+  purgeLegacyTokens();
+}
+
+export function parseCookieValue(cookieString, name) {
+  if (!cookieString || typeof cookieString !== 'string') return null;
+  for (const part of cookieString.split(';')) {
+    const eq = part.indexOf('=');
+    if (eq === -1) continue;
+    if (part.slice(0, eq).trim() === name) {
+      const raw = part.slice(eq + 1).trim();
+      try {
+        return decodeURIComponent(raw);
+      } catch {
+        return raw;
+      }
+    }
   }
   return null;
 }
 
-export function getRememberLoginPref() {
-  return localStorage.getItem(KEY_REMEMBER_PREF) !== '0';
-}
-
-export function setRememberLoginPref(remember) {
-  localStorage.setItem(KEY_REMEMBER_PREF, remember ? '1' : '0');
-}
-
-export function getAccessToken() {
-  return activeStore()?.getItem(KEY_ACCESS) ?? null;
-}
-
-export function getRefreshToken() {
-  return activeStore()?.getItem(KEY_REFRESH) ?? null;
-}
-
-/**
- * @param {string} accessToken
- * @param {string} refreshToken
- * @param {{ remember?: boolean }} [opts] — remember=true: localStorage (sau khi đóng trình duyệt vẫn vào); false: sessionStorage
- */
-export function saveTokens(accessToken, refreshToken, { remember = true } = {}) {
-  localStorage.removeItem(KEY_ACCESS);
-  localStorage.removeItem(KEY_REFRESH);
-  sessionStorage.removeItem(KEY_ACCESS);
-  sessionStorage.removeItem(KEY_REFRESH);
-
-  setRememberLoginPref(remember);
-  const store = storeForRemember(remember);
-  if (accessToken) store.setItem(KEY_ACCESS, accessToken);
-  if (refreshToken) store.setItem(KEY_REFRESH, refreshToken);
-}
-
-export function clearTokens() {
-  localStorage.removeItem(KEY_ACCESS);
-  localStorage.removeItem(KEY_REFRESH);
-  sessionStorage.removeItem(KEY_ACCESS);
-  sessionStorage.removeItem(KEY_REFRESH);
-}
-
-export function hasStoredSession() {
-  return Boolean(getAccessToken() || getRefreshToken());
+/** CSRF token (double-submit): ưu tiên bộ nhớ, fallback cookie cùng-host. */
+export function getCsrfToken() {
+  if (memoryCsrfToken) return memoryCsrfToken;
+  if (typeof document === 'undefined') return null;
+  return parseCookieValue(document.cookie, CSRF_COOKIE_NAME);
 }

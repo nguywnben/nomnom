@@ -6,10 +6,20 @@ import {
   accessExpiresInSeconds,
   createRefreshToken,
   hashToken,
+  isUserActive,
   refreshExpiresAt,
   signAccessToken,
   verifyPasswordResetToken,
 } from '../lib/auth.js';
+import {
+  clearAuthCookies,
+  createCsrfToken,
+  getCookieValue,
+  REFRESH_COOKIE_NAME,
+  setAuthCookies,
+  setCsrfCookie,
+} from '../lib/cookies.js';
+import { requireAllowedOrigin, requireCookieAuthCsrf } from '../middleware/csrf.js';
 import {
   applyPasswordReset,
   createAndSendResetOtp,
@@ -71,28 +81,42 @@ async function serializeUser(row, roles) {
   };
 }
 
-async function issueSession(userRow, roles, req, { remember = true } = {}) {
+async function loadRolesWith(executor, userId) {
+  const [rows] = await executor.query(
+    'SELECT role FROM user_roles WHERE user_id = ? ORDER BY role',
+    [userId],
+  );
+  return rows.map((r) => r.role);
+}
+
+async function issueSession(userRow, roles, req, res, { remember = true, executor = pool } = {}) {
   const accessToken = signAccessToken(userRow, roles);
   const refreshToken = createRefreshToken();
   const tokenHash = hashToken(refreshToken);
 
-  await pool.query(
-    `INSERT INTO refresh_tokens (user_id, token_hash, user_agent, ip_address, expires_at)
-     VALUES (?, ?, ?, ?, ?)`,
+  await executor.query(
+    `INSERT INTO refresh_tokens (user_id, token_hash, user_agent, ip_address, expires_at, is_remembered)
+     VALUES (?, ?, ?, ?, ?, ?)`,
     [
       userRow.id,
       tokenHash,
       req.headers['user-agent']?.slice(0, 255) ?? null,
       req.ip ?? null,
       refreshExpiresAt(remember),
+      remember ? 1 : 0,
     ],
   );
 
-  await pool.query('UPDATE users SET last_login_at = NOW() WHERE id = ?', [userRow.id]);
+  await executor.query('UPDATE users SET last_login_at = NOW() WHERE id = ?', [userRow.id]);
+
+  const csrfToken = createCsrfToken();
+  setAuthCookies(res, { refreshToken, csrfToken, remember });
 
   return {
     accessToken,
-    refreshToken,
+    // CSRF token (double-submit value, không phải credential) để client giữ
+    // trong bộ nhớ khi cookie không đọc được cross-host.
+    csrfToken,
     expiresIn: accessExpiresInSeconds(),
     user: await serializeUser(userRow, roles),
   };
@@ -223,7 +247,7 @@ router.post('/register/verify', async (req, res, next) => {
     }
 
     const userRow = await createUserFromPending(pending);
-    const session = await issueSession(userRow, ['customer'], req);
+    const session = await issueSession(userRow, ['customer'], req, res);
     res.status(201).json(session);
   } catch (err) {
     if (err.code === 'ER_DUP_ENTRY') {
@@ -388,7 +412,7 @@ router.post('/login', async (req, res, next) => {
 
     const roles = normalizeRoles(await loadRoles(user.id));
 
-    const session = await issueSession(user, roles, req, { remember });
+    const session = await issueSession(user, roles, req, res, { remember });
     res.json({ ...session, rememberMe: remember });
   } catch (err) {
     next(err);
@@ -421,38 +445,119 @@ router.get('/me', requireAuth, async (req, res, next) => {
 });
 
 /**
- * POST /api/v1/auth/refresh
- * Body: { refreshToken }
+ * GET /api/v1/auth/csrf
+ * Cấp lại CSRF token (double-submit cookie) khi cookie còn refresh token hợp lệ.
  */
-router.post('/refresh', async (req, res, next) => {
+router.get('/csrf', requireAllowedOrigin, async (req, res, next) => {
   try {
-    const raw = String(req.body?.refreshToken ?? '');
+    const raw = getCookieValue(req, REFRESH_COOKIE_NAME);
     if (!raw) {
-      return res.status(400).json({ error: 'Refresh token required' });
+      return res.status(401).json({ error: 'Unauthorized' });
     }
-
     const tokenHash = hashToken(raw);
     const [rows] = await pool.query(
-      `SELECT rt.id AS token_id, rt.user_id, u.email, u.phone, u.full_name, u.avatar_url,
+      `SELECT rt.is_remembered, rt.revoked_at, (rt.expires_at > NOW()) AS token_not_expired,
+              u.status, u.suspension_expires_at
+       FROM refresh_tokens rt
+       INNER JOIN users u ON u.id = rt.user_id
+       WHERE rt.token_hash = ?
+       LIMIT 1`,
+      [tokenHash],
+    );
+    const row = rows[0];
+    if (!row || row.revoked_at || Number(row.token_not_expired) !== 1 || !isUserActive(row)) {
+      return res.status(401).json({ error: 'Unauthorized' });
+    }
+    const remember = row.is_remembered == null ? true : Boolean(row.is_remembered);
+    const csrfToken = createCsrfToken();
+    setCsrfCookie(res, csrfToken, { remember });
+    res.json({ csrfToken });
+  } catch (err) {
+    next(err);
+  }
+});
+
+/**
+ * POST /api/v1/auth/refresh
+ * Refresh token chỉ đọc từ HttpOnly cookie; CSRF double-submit + Origin bắt buộc.
+ * Rotation trong transaction với FOR UPDATE; replay token đã revoke sẽ
+ * thu hồi mọi phiên của user (reuse detection).
+ */
+router.post('/refresh', requireCookieAuthCsrf, async (req, res, next) => {
+  const raw = getCookieValue(req, REFRESH_COOKIE_NAME);
+  if (!raw) {
+    return res.status(401).json({ error: 'Invalid refresh token' });
+  }
+
+  const connection = await pool.getConnection();
+  try {
+    await connection.beginTransaction();
+    const tokenHash = hashToken(raw);
+    const [rows] = await connection.query(
+      `SELECT rt.id AS token_id, rt.user_id, rt.expires_at, rt.revoked_at, rt.is_remembered,
+              (rt.expires_at > NOW()) AS token_not_expired,
+              TIMESTAMPDIFF(SECOND, rt.revoked_at, NOW()) AS revoked_age_seconds,
+              u.email, u.phone, u.full_name, u.avatar_url,
               u.primary_role, u.status, u.suspension_expires_at
        FROM refresh_tokens rt
        INNER JOIN users u ON u.id = rt.user_id
        WHERE rt.token_hash = ?
-         AND rt.revoked_at IS NULL
-         AND rt.expires_at > NOW()
-       LIMIT 1`,
+       FOR UPDATE`,
       [tokenHash],
     );
-    let row = rows[0];
+    const row = rows[0];
     if (!row) {
-      return res.status(401).json({ error: 'Invalid refresh token' });
-    }
-    row = await restoreExpiredSuspension(row);
-    if (row.status !== 'active') {
+      await connection.rollback();
       return res.status(401).json({ error: 'Invalid refresh token' });
     }
 
-    await pool.query('UPDATE refresh_tokens SET revoked_at = NOW() WHERE id = ?', [row.token_id]);
+    if (row.revoked_at) {
+      // Grace window: token vừa bị rotate trong ~30 giây thường là tab thứ hai
+      // cùng trình diện token cũ (single-flight chỉ có trong từng tab). Trả 401
+      // trơn, không thu hồi toàn bộ và không xóa cookie của phiên successor.
+      // revoked_age_seconds tính bằng NOW() của MySQL để tránh lệch múi giờ JS.
+      if (Number(row.revoked_age_seconds) <= 30) {
+        await connection.rollback();
+        return res.status(401).json({ error: 'Invalid refresh token' });
+      }
+      // Reuse detection: token đã rotate từ lâu bị trình diện lại → coi như lộ
+      // token, thu hồi toàn bộ phiên của user.
+      await connection.query(
+        'UPDATE refresh_tokens SET revoked_at = NOW() WHERE user_id = ? AND revoked_at IS NULL',
+        [row.user_id],
+      );
+      await connection.commit();
+      clearAuthCookies(res);
+      return res.status(401).json({ error: 'Invalid refresh token' });
+    }
+
+    if (Number(row.token_not_expired) !== 1) {
+      await connection.rollback();
+      return res.status(401).json({ error: 'Invalid refresh token' });
+    }
+
+    // Khôi phục suspension hết hạn ngay trong transaction.
+    if (
+      row.status === 'suspended' &&
+      row.suspension_expires_at &&
+      new Date(row.suspension_expires_at) <= new Date()
+    ) {
+      await connection.query(
+        'UPDATE users SET status = ?, suspension_expires_at = NULL WHERE id = ?',
+        ['active', row.user_id],
+      );
+      row.status = 'active';
+      row.suspension_expires_at = null;
+    }
+    if (!isUserActive(row)) {
+      await connection.rollback();
+      return res.status(401).json({ error: 'Invalid refresh token' });
+    }
+
+    const remember = row.is_remembered == null ? true : Boolean(row.is_remembered);
+    await connection.query('UPDATE refresh_tokens SET revoked_at = NOW() WHERE id = ?', [
+      row.token_id,
+    ]);
 
     const userRow = {
       id: row.user_id,
@@ -463,21 +568,50 @@ router.post('/refresh', async (req, res, next) => {
       primary_role: row.primary_role,
       status: row.status,
     };
-    const roles = normalizeRoles(await loadRoles(row.user_id));
-    const session = await issueSession(userRow, roles, req);
-    res.json(session);
+    const roles = normalizeRoles(await loadRolesWith(connection, row.user_id));
+    const accessToken = signAccessToken(userRow, roles);
+    const nextRefreshToken = createRefreshToken();
+    await connection.query(
+      `INSERT INTO refresh_tokens (user_id, token_hash, user_agent, ip_address, expires_at, is_remembered)
+       VALUES (?, ?, ?, ?, ?, ?)`,
+      [
+        row.user_id,
+        hashToken(nextRefreshToken),
+        req.headers['user-agent']?.slice(0, 255) ?? null,
+        req.ip ?? null,
+        refreshExpiresAt(remember),
+        remember ? 1 : 0,
+      ],
+    );
+    await connection.commit();
+
+    const csrfToken = createCsrfToken();
+    setAuthCookies(res, { refreshToken: nextRefreshToken, csrfToken, remember });
+    res.json({
+      accessToken,
+      csrfToken,
+      expiresIn: accessExpiresInSeconds(),
+      user: await serializeUser(userRow, roles),
+    });
   } catch (err) {
+    try {
+      await connection.rollback();
+    } catch {
+      // Transaction may already have committed; surface the original error.
+    }
     next(err);
+  } finally {
+    connection.release();
   }
 });
 
 /**
  * POST /api/v1/auth/logout
- * Body: { refreshToken } (optional — revokes that session)
+ * Thu hồi refresh token từ cookie và xóa cookie. CSRF + Origin bắt buộc.
  */
-router.post('/logout', async (req, res, next) => {
+router.post('/logout', requireCookieAuthCsrf, async (req, res, next) => {
   try {
-    const raw = String(req.body?.refreshToken ?? '');
+    const raw = getCookieValue(req, REFRESH_COOKIE_NAME);
     if (raw) {
       const tokenHash = hashToken(raw);
       await pool.query(
@@ -485,6 +619,7 @@ router.post('/logout', async (req, res, next) => {
         [tokenHash],
       );
     }
+    clearAuthCookies(res);
     res.json({ ok: true });
   } catch (err) {
     next(err);
@@ -495,12 +630,13 @@ router.post('/logout', async (req, res, next) => {
  * POST /api/v1/auth/logout-all
  * Thu hồi mọi refresh token của user hiện tại (đăng xuất tất cả thiết bị).
  */
-router.post('/logout-all', requireAuth, async (req, res, next) => {
+router.post('/logout-all', requireAuth, requireCookieAuthCsrf, async (req, res, next) => {
   try {
     await pool.query(
       'UPDATE refresh_tokens SET revoked_at = NOW() WHERE user_id = ? AND revoked_at IS NULL',
       [req.auth.userId],
     );
+    clearAuthCookies(res);
     res.json({ ok: true });
   } catch (err) {
     next(err);

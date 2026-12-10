@@ -14,7 +14,7 @@
 | **OTP** | 6 chữ số random, hash bcrypt lưu `otp_codes`, gửi email |
 | **Reset token** | JWT riêng (15 phút), sau khi OTP quên MK đúng |
 
-**Client lưu token:** `localStorage` (ghi nhớ) hoặc `sessionStorage` (không ghi nhớ).
+**Client lưu token:** access token chỉ trong bộ nhớ (JS variable). Refresh token chỉ nằm trong cookie `HttpOnly` phía server (kèm `SameSite`, và `Secure` khi production/HTTPS) — không bao giờ vào JSON hay Web Storage. `localStorage` chỉ giữ cờ ưu tiên ghi nhớ đăng nhập (`nomnom_remember_login`).
 
 **File chính**
 
@@ -88,15 +88,17 @@
 
 1. Tìm `users` theo email, `status = active`
 2. `bcrypt.compare` mật khẩu
-3. `INSERT refresh_tokens` (hạn: **30 ngày** nếu ghi nhớ, **1 ngày** nếu không)
-4. Trả access + refresh + `user` (kèm `roles`)
+3. `INSERT refresh_tokens` (hạn: **30 ngày** nếu ghi nhớ, **1 ngày** nếu không; cột `is_remembered` giữ lựa chọn qua mỗi lần rotate)
+4. Set cookie `nomnom_refresh` (`HttpOnly`, `Path=/api/v1/auth`) + cookie CSRF `nomnom_csrf`; trả access + `csrfToken` + `user` (kèm `roles`) — **không** trả refresh token trong JSON. Client giữ `csrfToken` trong bộ nhớ; cùng host thì đọc được từ cookie, cross-host (web/API khác host) thì lấy từ JSON này hoặc `GET /auth/csrf` vì cookie CSRF là host-only của API
 
 **Ghi nhớ đăng nhập**
 
 | Checkbox | Client | Server refresh TTL |
 |----------|--------|-------------------|
-| Bật | `localStorage` | `JWT_REFRESH_DAYS` (mặc định 30) |
-| Tắt | `sessionStorage` | `JWT_REFRESH_SESSION_DAYS` (mặc định 1) |
+| Bật | cờ `nomnom_remember_login` trong `localStorage` | `JWT_REFRESH_DAYS` (mặc định 30) |
+| Tắt | cờ trên = tắt | `JWT_REFRESH_SESSION_DAYS` (mặc định 1) |
+
+Thuộc tính cookie: `SameSite` qua `COOKIE_SAMESITE` (`lax` mặc định; `none` khi web/API khác site — khi đó bắt buộc `Secure`), `Secure` tự động bật ở production hoặc khi ghi đè `COOKIE_SECURE=true`.
 
 **Sau login:** `resolveLoginRedirect(next, user)` — `next` hợp role thì dùng, không thì `/app` | `/merchant` | `/admin`.
 
@@ -144,12 +146,17 @@
 | API | Mô tả |
 |-----|--------|
 | `GET /api/v1/auth/me` | Cần Bearer access → trả `user` + roles |
-| `POST /api/v1/auth/refresh` | Body `{ refreshToken }` → access mới + refresh mới (rotate, revoke cũ) |
-| `POST /api/v1/auth/logout` | Body `{ refreshToken }` (optional) → revoke token đó |
+| `POST /api/v1/auth/refresh` | Cookie `nomnom_refresh` + header `X-CSRF-Token` + `Origin` hợp lệ → rotate trong transaction (`FOR UPDATE`), trả access mới + cookie mới |
+| `POST /api/v1/auth/logout` | Cookie + CSRF + Origin → revoke token của phiên đó, xóa cookie |
+| `GET /api/v1/auth/csrf` | Còn refresh cookie hợp lệ → cấp lại CSRF token |
 
-**Client:** `apiFetch` gặp 401 → gọi refresh → gửi lại request.
+**Chống CSRF:** double-submit (cookie `nomnom_csrf` khớp header `X-CSRF-Token`) cộng kiểm tra `Origin` thuộc allowlist `CORS_ORIGIN` trên refresh/logout. Thiếu/sai token hoặc `Origin` lạ → `403`.
 
-**Khôi phục khi mở app:** có token trong storage → `fetchMe()` → set `user` trong `AppContext`.
+**Replay detection:** trình diện refresh token đã bị revoke (đã rotate) → `401`. Nếu lần revoke nằm trong ~30 giây gần nhất (thường là tab thứ hai đang refresh cùng lúc) thì chỉ trả `401` trơn để phiên successor không bị ảnh hưởng; lâu hơn thì coi như lộ token và thu hồi **mọi** phiên của user đó.
+
+**Client:** `apiFetch` gặp 401 → gọi refresh (cookie tự gửi kèm, `credentials: include`) → gửi lại request. Access token luôn từ bộ nhớ.
+
+**Khôi phục khi mở app:** `fetchMe()` ngay khi khởi động; 401 sẽ tự silent-refresh bằng cookie rồi thử lại. `requireAuth` cũng kiểm `users.status` mỗi request — user bị khóa (`suspended`/`banned`/`pending`) mất quyền ngay ở lần gọi kế tiếp dù access token chưa hết hạn (suspension hết hạn tự khôi phục `active`).
 
 ---
 
