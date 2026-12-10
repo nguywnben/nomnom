@@ -94,6 +94,12 @@ export function validateManualResolution({ resolution, reason, gatewayTxnId } = 
 export function isQueryDrResponseConsistent(response, { txnRef, amount, tmnCode, requireTransactionNo = false } = {}) {
   if (!response) return false;
   if (response.vnp_Command !== 'querydr') return false;
+  // Both terminal outcomes require a refund-type transaction: the inquiry
+  // is asked by payment reference, so a payment-type ('01') echo — success
+  // or failure — says nothing definitive about the refund. The field is
+  // inside the signed response, so a genuine refund answer carries '02';
+  // anything else (absent included) fails closed to initiated/manual.
+  if (response.vnp_TransactionType !== '02') return false;
   if (!response.vnp_TmnCode || !tmnCode || response.vnp_TmnCode !== tmnCode) return false;
   if (response.vnp_TxnRef !== txnRef) return false;
   if (!response.vnp_Amount) return false;

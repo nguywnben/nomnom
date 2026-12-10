@@ -73,6 +73,7 @@ test('gateway config resolution reports missing VNPay settings', () => {
 test('QueryDR consistency requires command, merchant, txn ref, and amount to match', () => {
   const base = {
     vnp_Command: 'querydr',
+    vnp_TransactionType: '02',
     vnp_TmnCode: 'TMN1',
     vnp_TxnRef: 'ORDER-1',
     vnp_Amount: '11500000',
@@ -82,6 +83,9 @@ test('QueryDR consistency requires command, merchant, txn ref, and amount to mat
 
   assert.equal(isQueryDrResponseConsistent(base, expected), true);
   assert.equal(isQueryDrResponseConsistent({ ...base, vnp_Command: 'refund' }, expected), false);
+  assert.equal(isQueryDrResponseConsistent({ ...base, vnp_TransactionType: '01' }, expected), false);
+  const { vnp_TransactionType: _type, ...withoutType } = base;
+  assert.equal(isQueryDrResponseConsistent(withoutType, expected), false);
   assert.equal(isQueryDrResponseConsistent({ ...base, vnp_TmnCode: 'OTHER' }, expected), false);
   const { vnp_TmnCode: _tmn, ...withoutTmn } = base;
   assert.equal(isQueryDrResponseConsistent(withoutTmn, expected), false);

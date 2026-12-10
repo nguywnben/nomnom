@@ -523,6 +523,23 @@ test('QueryDR payment-type echo (type 01) does not finalize the refund or cancel
   const [[order]] = await pool.query('SELECT status, payment_status FROM orders WHERE id = ?', [seed.orderId]);
   assert.equal(order.status, 'placed');
   assert.equal(order.payment_status, 'paid');
+
+  // The type gate applies to terminal failure too: a payment-type echo with
+  // status 02 must not mark the refund failed (which would invite a retry
+  // of a refund the gateway may already have completed).
+  const failSeed = await seedInitiatedRefund('paytypefail');
+  const failResult = await reconcileWithStubbedGateway(failSeed, () => queryDrResponse(failSeed, {
+    vnp_TransactionType: '01',
+    vnp_TransactionStatus: '02',
+    vnp_TransactionNo: '',
+  }));
+  assert.equal(failResult.status, 202);
+  assert.equal(failResult.body.refund.status, 'initiated');
+  const [[failRefund]] = await pool.query('SELECT status FROM payment_refunds WHERE id = ?', [failSeed.refundId]);
+  assert.equal(failRefund.status, 'initiated');
+  const [[failOrder]] = await pool.query('SELECT status, payment_status FROM orders WHERE id = ?', [failSeed.orderId]);
+  assert.equal(failOrder.status, 'placed');
+  assert.equal(failOrder.payment_status, 'paid');
 });
 
 test('manual reconcile respects the scheduled backoff time', async () => {
