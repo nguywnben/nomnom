@@ -7,6 +7,7 @@ import {
   findChecksumDrift,
   isRollbackFilename,
   listMigrationFiles,
+  migrationLockName,
   planMigrations,
 } from './migrate.mjs';
 
@@ -67,6 +68,13 @@ test('checksumSql is stable and content-sensitive', () => {
   assert.equal(checksumSql('ALTER TABLE t ADD COLUMN c INT;'), checksumSql('ALTER TABLE t ADD COLUMN c INT;'));
   assert.notEqual(checksumSql('SELECT 1;'), checksumSql('SELECT 2;'));
   assert.match(checksumSql('SELECT 1;'), /^[a-f0-9]{64}$/);
+});
+
+test('migrationLockName scopes the lock to the database and fits 64 chars', () => {
+  assert.equal(migrationLockName('nomnom'), 'nomnom_db_migrate:nomnom');
+  assert.equal(migrationLockName(undefined), 'nomnom_db_migrate');
+  assert.equal(migrationLockName('x'.repeat(100)).length, 64);
+  assert.notEqual(migrationLockName('staging'), migrationLockName('production'));
 });
 
 test('findChecksumDrift reports edited applied migrations only', () => {
