@@ -19,6 +19,11 @@ const SECRET = process.env.VNPAY_HASH_SECRET;
 let server;
 let baseUrl;
 let seedCounter = 0;
+// Refunds seeded by this file stay 'initiated' by design in several tests.
+// Terminalize them in after() so a second suite run on the same database
+// (verify-release --rounds 2) does not fill the reconciliation sweep batch
+// (20) with stale rows ahead of the sweep test's own seed.
+const seededRefundIds = [];
 
 function tokenFor(user, roles) {
   return signAccessToken({ id: user.id, primary_role: user.primary_role }, roles);
@@ -88,6 +93,7 @@ async function seedInitiatedRefund(prefix, { createRefund = true } = {}) {
       [payment.insertId, orderId, requestId, totalAmount],
     );
     refundId = refund.insertId;
+    seededRefundIds.push(refundId);
   }
   return {
     admin, customer, merchant, orderId, gatewayReference, totalAmount,
@@ -168,6 +174,12 @@ before(async () => {
 
 after(async () => {
   if (server) await new Promise((resolve) => server.close(resolve));
+  if (seededRefundIds.length > 0) {
+    await pool.query(
+      "UPDATE payment_refunds SET status = 'failed' WHERE status = 'initiated' AND id IN (?)",
+      [seededRefundIds],
+    );
+  }
   await pool.end();
 });
 
