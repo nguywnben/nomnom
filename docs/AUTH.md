@@ -210,10 +210,11 @@ SMTP_FROM=NomNom       # Tên hiển thị (địa chỉ gửi = SMTP_USER)
 
 - OTP đăng nhập / quên MK **SMS**
 - Tự đăng ký tài khoản Admin (không hỗ trợ); merchant đi qua onboarding nhà hàng
-- Đổi mật khẩu trong profile (đã login)
-- Rate limit OTP / login
-- `requireAuth` trên API nghiệp vụ (orders, checkout, …) — hiện chỉ `/me`
 - OAuth, 2FA
+
+Đã làm (không còn nằm trong mục này): đổi mật khẩu trong profile khi đã login
+(`POST /api/v1/me/change-password` + UI ở trang Cài đặt), rate limit theo tầng cho
+login/OTP/orders/payments, và `requireAuth` trên toàn bộ API nghiệp vụ.
 
 ---
 

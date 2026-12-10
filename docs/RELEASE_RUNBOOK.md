@@ -160,7 +160,24 @@ Remove-Item Env:NOMNOM_DEMO_PASSWORD
 ```
 
 Mỗi vòng chạy client lint/test/build, server tests/syntax, audit dependency và authorization
-smoke cho ba vai trò. Chỉ GO khi hai vòng liên tiếp cùng xanh.
+smoke cho ba vai trò. Thêm `--e2e` để chạy thêm Playwright E2E + axe mỗi vòng (API phải đang chạy).
+Chỉ GO khi hai vòng liên tiếp cùng xanh.
+
+Quality gate trên GitHub Actions (`.github/workflows/quality-gate.yml`) gồm bốn job: client
+(lint/test/build/audit), server (MySQL 8.4 import + migrate x2 + test + boot API chạy
+`smoke:roles` + syntax + audit), và E2E (MySQL + migrate + API + Chromium chạy
+`npm run test:e2e` trong `client/`, gồm axe WCAG 2.2 AA — 0 vi phạm critical/serious).
+
+Chạy E2E tại máy local: khởi động MySQL + API trước (mục 3), rồi trong `client/`:
+
+```bash
+npx playwright install chromium   # lần đầu
+npm run test:e2e
+```
+
+Suite dùng lại phiên đăng nhập qua API cho từng test (refresh token xoay vòng nên không tái sử
+dụng `storageState` dùng chung) và gộp mỗi vai trò thành một journey dài để không chạm rate
+limit xác thực của API.
 
 ## 6. Build artifact
 

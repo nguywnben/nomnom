@@ -82,6 +82,19 @@ SMTP_* ...
 
 `PORT` — Railway tự gán.
 
+## Worker riêng (bắt buộc ở production)
+
+Các sweep vòng đời đơn và đối soát refund VNPay `initiated` không chạy trong tiến trình web
+(`ENABLE_INLINE_WORKER=false` mặc định ở production). Tạo một service/worker thứ hai dùng cùng
+biến môi trường với service API, đặt lệnh khởi động:
+
+```
+npm run start:worker
+```
+
+Chạy `npm run db:migrate` trước lần đầu bật worker (cần bảng `worker_leases`); theo dõi
+`last_seen_at` trong bảng này để biết worker còn sống. Chi tiết: `docs/RELEASE_RUNBOOK.md` mục 4.
+
 ## Vercel
 
 ```
