@@ -208,6 +208,164 @@ test('invalid-signature VNPay return rejects before any DB lock or mutation', as
   assert.equal(order.status, 'pending_payment');
 });
 
+async function seedAdminUser() {
+  seedCounter += 1;
+  const suffix = `${Date.now()}${seedCounter}`;
+  const [result] = await pool.query(
+    `INSERT INTO users (email, password_hash, full_name, primary_role, status)
+     VALUES (?, 'hash', 'Quản trị viên VNPay', 'admin', 'active')`,
+    [`vnpay-admin-${suffix}@example.com`],
+  );
+  await pool.query(
+    "INSERT INTO user_roles (user_id, role) VALUES (?, 'admin')",
+    [result.insertId],
+  );
+  return result.insertId;
+}
+
+test('VNPay retry success after failure transitions payment_failed to placed', async () => {
+  const seed = await seedPendingPayment();
+
+  // First attempt failed: order is payment_failed, voucher released.
+  await pool.query("UPDATE payments SET status = 'failed' WHERE id = ?", [seed.paymentId]);
+  await pool.query(
+    "UPDATE orders SET status = 'payment_failed', payment_status = 'failed' WHERE id = ?",
+    [seed.orderId],
+  );
+  await pool.query(
+    "UPDATE voucher_redemptions SET status = 'released', released_at = NOW() WHERE order_id = ?",
+    [seed.orderId],
+  );
+
+  // Retry creates a fresh pending payment (as createVnpayPayment does) and
+  // re-reserves the voucher.
+  const retryTxnRef = `${seed.orderCode}-2`;
+  const [retryPayment] = await pool.query(
+    `INSERT INTO payments (order_id, method, amount, currency, gateway, gateway_reference, status, gateway_created_at)
+     VALUES (?, 'vnpay', ?, 'VND', 'vnpay', ?, 'pending', NOW())`,
+    [seed.orderId, seed.totalAmount, retryTxnRef],
+  );
+  await pool.query(
+    "UPDATE voucher_redemptions SET status = 'reserved', released_at = NULL, redeemed_at = NULL WHERE order_id = ?",
+    [seed.orderId],
+  );
+  await pool.query("UPDATE orders SET payment_status = 'unpaid' WHERE id = ?", [seed.orderId]);
+
+  const params = signedParams(
+    { ...seed, txnRef: retryTxnRef },
+    { vnp_ResponseCode: '00', vnp_TransactionStatus: '00' },
+  );
+  const { status, body } = await fetchJson('/api/v1/payments/vnpay/ipn', params);
+  assert.equal(status, 200);
+  assert.equal(body.RspCode, '00');
+
+  const [[order]] = await pool.query(
+    'SELECT status, payment_status FROM orders WHERE id = ?',
+    [seed.orderId],
+  );
+  assert.equal(order.status, 'placed');
+  assert.equal(order.payment_status, 'paid');
+
+  const [[payment]] = await pool.query('SELECT status FROM payments WHERE id = ?', [retryPayment.insertId]);
+  assert.equal(payment.status, 'succeeded');
+
+  const [[redemption]] = await pool.query(
+    'SELECT status FROM voucher_redemptions WHERE order_id = ?',
+    [seed.orderId],
+  );
+  assert.equal(redemption.status, 'redeemed');
+});
+
+test('late valid IPN on expired order records payment, keeps state, flags refund', async () => {
+  const seed = await seedPendingPayment();
+  const adminId = await seedAdminUser();
+
+  // Expiry worker ran first: order expired, payment failed, voucher released.
+  await pool.query(
+    "UPDATE orders SET status = 'expired', payment_status = 'failed' WHERE id = ?",
+    [seed.orderId],
+  );
+  await pool.query("UPDATE payments SET status = 'failed' WHERE id = ?", [seed.paymentId]);
+  await pool.query(
+    "UPDATE voucher_redemptions SET status = 'released', released_at = NOW() WHERE order_id = ?",
+    [seed.orderId],
+  );
+
+  const params = signedParams(seed, { vnp_ResponseCode: '00', vnp_TransactionStatus: '00' });
+  const { status, body } = await fetchJson('/api/v1/payments/vnpay/ipn', params);
+  assert.equal(status, 200);
+  assert.equal(body.RspCode, '00');
+
+  const [[payment]] = await pool.query('SELECT status FROM payments WHERE id = ?', [seed.paymentId]);
+  assert.equal(payment.status, 'succeeded');
+
+  const [[order]] = await pool.query(
+    'SELECT status, payment_status FROM orders WHERE id = ?',
+    [seed.orderId],
+  );
+  assert.equal(order.status, 'expired');
+  assert.equal(order.payment_status, 'paid');
+
+  const [[redemption]] = await pool.query(
+    'SELECT status FROM voucher_redemptions WHERE order_id = ?',
+    [seed.orderId],
+  );
+  assert.equal(redemption.status, 'released');
+
+  const [alerts] = await pool.query(
+    "SELECT id FROM notifications WHERE user_id = ? AND type = 'late_payment_requires_refund'",
+    [adminId],
+  );
+  assert.equal(alerts.length, 1);
+
+  const [audits] = await pool.query(
+    "SELECT id FROM audit_logs WHERE action = 'late_payment_requires_refund' AND target_type = 'order' AND target_id = ?",
+    [String(seed.orderId)],
+  );
+  assert.ok(audits.length >= 1);
+
+  const [merchantAlerts] = await pool.query(
+    "SELECT id FROM notifications WHERE user_id = ? AND type = 'order_placed' AND body LIKE ?",
+    [seed.merchantId, `%${seed.orderCode}%`],
+  );
+  assert.equal(merchantAlerts.length, 0);
+});
+
+test('late valid return on cancelled order flags refund without resurrecting it', async () => {
+  const seed = await seedPendingPayment();
+  const adminId = await seedAdminUser();
+
+  await pool.query(
+    "UPDATE orders SET status = 'cancelled', payment_status = 'failed' WHERE id = ?",
+    [seed.orderId],
+  );
+  await pool.query("UPDATE payments SET status = 'failed' WHERE id = ?", [seed.paymentId]);
+  await pool.query(
+    "UPDATE voucher_redemptions SET status = 'released', released_at = NOW() WHERE order_id = ?",
+    [seed.orderId],
+  );
+
+  const params = signedParams(seed, { vnp_ResponseCode: '00', vnp_TransactionStatus: '00' });
+  const { status, body } = await fetchJson('/api/v1/payments/vnpay/return', params);
+  assert.equal(status, 200);
+  assert.equal(body.success, true);
+  assert.equal(body.latePayment, true);
+  assert.equal(body.requiresRefund, true);
+
+  const [[order]] = await pool.query(
+    'SELECT status, payment_status FROM orders WHERE id = ?',
+    [seed.orderId],
+  );
+  assert.equal(order.status, 'cancelled');
+  assert.equal(order.payment_status, 'paid');
+
+  const [alerts] = await pool.query(
+    "SELECT id FROM notifications WHERE user_id = ? AND type = 'late_payment_requires_refund'",
+    [adminId],
+  );
+  assert.equal(alerts.length, 1);
+});
+
 test('invalid-signature return for an unknown transaction rejects with 400, not a DB lookup 404', async () => {
   const params = {
     vnp_TmnCode: TMN_CODE,
