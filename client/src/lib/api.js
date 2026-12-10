@@ -1,7 +1,7 @@
 import {
   clearTokens,
   getAccessToken,
-  getRefreshToken,
+  getCsrfToken,
   saveTokens,
 } from './authStorage.js';
 import { getHomeViewerId } from './homeViewer.js';
@@ -11,26 +11,55 @@ const API_BASE = import.meta.env.VITE_API_URL ?? (import.meta.env.DEV ? 'http://
 
 let refreshInFlight = null;
 
-async function tryRefresh() {
-  const refreshToken = getRefreshToken();
-  if (!refreshToken) return false;
+// Các endpoint tự cấp/thu hồi phiên: 401 ở đây không được kích hoạt silent refresh.
+const NO_REFRESH_PATHS = [
+  '/api/v1/auth/login',
+  '/api/v1/auth/refresh',
+  '/api/v1/auth/logout',
+  '/api/v1/auth/logout-all',
+  '/api/v1/auth/register/',
+  '/api/v1/auth/forgot-password/',
+];
 
+function shouldAutoRefresh(path) {
+  return !NO_REFRESH_PATHS.some((prefix) => path.startsWith(prefix));
+}
+
+function buildAuthHeaders(options) {
+  const headers = {
+    Accept: 'application/json',
+    ...options.headers,
+  };
+  const token = getAccessToken();
+  if (token) headers.Authorization = `Bearer ${token}`;
+  const method = String(options.method ?? 'GET').toUpperCase();
+  if (method !== 'GET' && method !== 'HEAD') {
+    const csrf = getCsrfToken();
+    if (csrf && !('X-CSRF-Token' in headers)) headers['X-CSRF-Token'] = csrf;
+  }
+  return headers;
+}
+
+async function tryRefresh() {
   if (!refreshInFlight) {
     refreshInFlight = (async () => {
+      const headers = {
+        Accept: 'application/json',
+        'Content-Type': 'application/json',
+      };
+      const csrf = getCsrfToken();
+      if (csrf) headers['X-CSRF-Token'] = csrf;
       const res = await fetch(`${API_BASE}/api/v1/auth/refresh`, {
         method: 'POST',
-        headers: {
-          Accept: 'application/json',
-          'Content-Type': 'application/json',
-        },
-        body: JSON.stringify({ refreshToken }),
+        credentials: 'include',
+        headers,
       });
       if (!res.ok) {
         clearTokens();
         return false;
       }
       const data = await res.json();
-      saveTokens(data.accessToken, data.refreshToken);
+      saveTokens(data.accessToken);
       return true;
     })().finally(() => {
       refreshInFlight = null;
@@ -40,20 +69,16 @@ async function tryRefresh() {
 }
 
 export async function apiFetch(path, options = {}, { retry = true } = {}) {
-  const headers = {
-    Accept: 'application/json',
-    ...options.headers,
-  };
-  const token = getAccessToken();
-  if (token) headers.Authorization = `Bearer ${token}`;
+  const headers = buildAuthHeaders(options);
+  const fetchOptions = { credentials: 'include', ...options, headers };
 
-  let res = await fetch(`${API_BASE}${path}`, { ...options, headers });
+  let res = await fetch(`${API_BASE}${path}`, fetchOptions);
 
-  if (res.status === 401 && retry && getRefreshToken()) {
+  if (res.status === 401 && retry && shouldAutoRefresh(path)) {
     const refreshed = await tryRefresh();
     if (refreshed) {
-      const nextHeaders = { ...headers, Authorization: `Bearer ${getAccessToken()}` };
-      res = await fetch(`${API_BASE}${path}`, { ...options, headers: nextHeaders });
+      const nextHeaders = buildAuthHeaders(options);
+      res = await fetch(`${API_BASE}${path}`, { ...fetchOptions, headers: nextHeaders });
     }
   }
 
@@ -109,7 +134,7 @@ export function uploadImageApi(file, folder) {
   });
 }
 
-/** @returns {Promise<{ accessToken, refreshToken, expiresIn, user }>} */
+/** @returns {Promise<{ accessToken, expiresIn, user }>} — refresh token nằm trong HttpOnly cookie. */
 export function loginApi(email, password, rememberMe = true) {
   return apiPost('/api/v1/auth/login', { email, password, rememberMe });
 }
@@ -194,8 +219,7 @@ export function fetchMe() {
 }
 
 export function logoutApi() {
-  const refreshToken = getRefreshToken();
-  return apiPost('/api/v1/auth/logout', refreshToken ? { refreshToken } : {}).catch(() => ({}));
+  return apiPost('/api/v1/auth/logout', {}).catch(() => ({}));
 }
 
 export function logoutAllApi() {

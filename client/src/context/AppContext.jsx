@@ -11,7 +11,7 @@ import {
 import { formatVnd } from '../lib/formatVnd.js';
 import { buildPermittedRoles } from '../lib/auth.js';
 import { canShopAsCustomer, getCustomerCartRestriction } from '../lib/customerCart.js';
-import { clearTokens, hasStoredSession, saveTokens } from '../lib/authStorage.js';
+import { clearTokens, purgeLegacyTokens, saveTokens } from '../lib/authStorage.js';
 import {
   addCartItemApi,
   clearCartApi,
@@ -794,14 +794,12 @@ export function AppProvider({ children }) {
     }, 1200 + Math.random() * 1200);
   }, []);
 
-  // Khôi phục phiên JWT khi reload trang
+  // Khôi phục phiên khi reload: access token trong bộ nhớ đã mất nên fetchMe
+  // sẽ tự silent-refresh bằng HttpOnly cookie qua đường 401 của apiFetch.
   useEffect(() => {
     let cancelled = false;
     (async () => {
-      if (!hasStoredSession()) {
-        if (!cancelled) setAuthReady(true);
-        return;
-      }
+      purgeLegacyTokens();
       try {
         const { user: me } = await fetchMe();
         if (!cancelled) {
@@ -956,7 +954,7 @@ export function AppProvider({ children }) {
 
   const login = useCallback(async (email, password, { remember = true } = {}) => {
     const data = await loginApi(email, password, remember);
-    saveTokens(data.accessToken, data.refreshToken, { remember });
+    saveTokens(data.accessToken, { remember });
     setUser(data.user);
     setRole(data.user.primaryRole);
     return data.user;
@@ -968,7 +966,7 @@ export function AppProvider({ children }) {
 
   const completeRegistration = useCallback(async (email, code) => {
     const data = await registerVerifyApi({ email, code });
-    saveTokens(data.accessToken, data.refreshToken);
+    saveTokens(data.accessToken);
     setUser(data.user);
     setRole('customer');
     return data.user;
