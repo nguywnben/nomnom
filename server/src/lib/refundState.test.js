@@ -87,3 +87,19 @@ test('QueryDR unverifiable response stays initiated to avoid a double refund', (
   assert.equal(result.status, 'initiated');
   assert.match(result.reason, /xác minh/);
 });
+
+test('QueryDR inquiry error codes stay initiated (they describe the inquiry, not the refund)', () => {
+  for (const response of [
+    { vnp_ResponseCode: '99', vnp_TransactionStatus: '00' },
+    { vnp_ResponseCode: '91', vnp_TransactionStatus: '02', vnp_Message: 'Transaction not found' },
+    { vnp_ResponseCode: '00', vnp_TransactionStatus: '99' },
+    { vnp_ResponseCode: '97', vnp_TransactionStatus: '02' },
+  ]) {
+    const result = classifyQueryDrGatewayResult({
+      httpOk: true,
+      signatureValid: true,
+      response,
+    });
+    assert.equal(result.status, 'initiated', `response ${JSON.stringify(response)} must not terminalize`);
+  }
+});

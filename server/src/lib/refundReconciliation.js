@@ -83,22 +83,43 @@ export function validateManualResolution({ resolution, reason, gatewayTxnId } = 
 }
 
 /**
- * A signed QueryDR response only proves THIS refund completed when it echoes
- * the same transaction reference, amount (in xu), and merchant code we asked
- * about. Anything else is ambiguous and must stay `initiated`.
+ * A signed QueryDR response only proves something about THIS refund when it
+ * is a `querydr` answer echoing the same merchant code, transaction
+ * reference, and amount (in xu) we asked about. Applied to BOTH terminal
+ * outcomes: a mismatched "failed" is not proof this refund failed (it may
+ * be about another transaction), and terminalizing it would invite a
+ * double-refunding retry. Anything inconsistent stays `initiated`.
+ * Success additionally requires a gateway transaction number.
  */
-export function isQueryDrResponseConsistent(response, { txnRef, amount, tmnCode }) {
-  if (!response || response.vnp_TxnRef !== txnRef) return false;
-  if (response.vnp_TmnCode && tmnCode && response.vnp_TmnCode !== tmnCode) return false;
+export function isQueryDrResponseConsistent(response, { txnRef, amount, tmnCode, requireTransactionNo = false } = {}) {
+  if (!response) return false;
+  if (response.vnp_Command !== 'querydr') return false;
+  if (!response.vnp_TmnCode || !tmnCode || response.vnp_TmnCode !== tmnCode) return false;
+  if (response.vnp_TxnRef !== txnRef) return false;
   if (!response.vnp_Amount) return false;
-  return String(response.vnp_Amount) === String(Math.round(Number(amount) * 100));
+  if (String(response.vnp_Amount) !== String(Math.round(Number(amount) * 100))) return false;
+  if (requireTransactionNo && !response.vnp_TransactionNo) return false;
+  return true;
+}
+
+/** Minimum gap between manual (admin-clicked) QueryDR attempts per refund. */
+export const MIN_MANUAL_RECONCILE_INTERVAL_MS = 15 * 1000;
+
+async function findSucceededRefundWithGatewayTxn(connection, gatewayTxnId, excludeRefundId) {
+  if (!gatewayTxnId) return null;
+  const [[row]] = await connection.query(
+    "SELECT id FROM payment_refunds WHERE gateway_txn_id = ? AND status = 'succeeded' AND id <> ? LIMIT 1",
+    [gatewayTxnId, excludeRefundId],
+  );
+  return row ?? null;
 }
 
 /**
  * Cancel side effects shared by admin cancel and confirmed-refund finalize:
  * cancel the order, release the voucher, notify customer + merchant, and
- * audit (only when an admin actor exists; background reconciliation has
- * none, and audit_logs.admin_id is NOT NULL).
+ * audit. Background reconciliation has no admin actor, so its audit rows
+ * carry a NULL admin_id (system actor; migration 20261213) instead of
+ * skipping the trail entirely.
  */
 export async function applyAdminCancelCore(connection, order, { paymentStatus, actorId = null, cancelReason }) {
   await connection.query(
@@ -139,21 +160,20 @@ export async function applyAdminCancelCore(connection, order, { paymentStatus, a
       ],
     );
   }
-  if (actorId) {
-    await logAudit(connection, {
-      adminId: actorId,
-      action: 'huy_don_hang',
-      targetType: 'order',
-      targetId: order.id,
-      metadata: {
-        maDonHang: order.order_code,
-        lyDo: cancelReason,
-        khachHangId: order.customer_id,
-        nhaHangId: order.restaurant_id,
-        tongTien: Number(order.total_amount),
-      },
-    });
-  }
+  await logAudit(connection, {
+    adminId: actorId,
+    action: 'huy_don_hang',
+    targetType: 'order',
+    targetId: order.id,
+    metadata: {
+      maDonHang: order.order_code,
+      lyDo: cancelReason,
+      khachHangId: order.customer_id,
+      nhaHangId: order.restaurant_id,
+      tongTien: Number(order.total_amount),
+      nguon: actorId ? 'admin' : 'system',
+    },
+  });
 }
 
 /**
@@ -169,20 +189,18 @@ export async function applyRefundedOrderOutcome(connection, order, { actorId = n
       "UPDATE orders SET payment_status = 'refunded' WHERE id = ?",
       [order.id],
     );
-    if (actorId) {
-      await logAudit(connection, {
-        adminId: actorId,
-        action: 'hoan_tien_khi_don_da_xu_ly',
-        targetType: 'order',
-        targetId: order.id,
-        metadata: {
-          maDonHang: order.order_code,
-          trangThaiDon: order.status,
-          maGiaoDichHoanTien: transactionNo || null,
-          ...(source && source !== 'refund' ? { nguon: source } : {}),
-        },
-      });
-    }
+    await logAudit(connection, {
+      adminId: actorId,
+      action: 'hoan_tien_khi_don_da_xu_ly',
+      targetType: 'order',
+      targetId: order.id,
+      metadata: {
+        maDonHang: order.order_code,
+        trangThaiDon: order.status,
+        maGiaoDichHoanTien: transactionNo || null,
+        nguon: source && source !== 'refund' ? source : (actorId ? 'admin' : 'system'),
+      },
+    });
     return order.status === 'cancelled' ? 'already_cancelled' : 'not_cancellable';
   }
   await applyAdminCancelCore(connection, order, { paymentStatus: 'refunded', actorId, cancelReason });
@@ -219,7 +237,8 @@ export async function reconcileInitiatedRefund(refundId, {
   if (!ready) return { outcome: 'not_configured', missing };
 
   const [[snapshot]] = await db.query(
-    `SELECT pr.*, o.order_code, p.gateway_reference, p.gateway_txn_id,
+    `SELECT pr.*, TIMESTAMPDIFF(SECOND, pr.last_reconciled_at, NOW()) AS seconds_since_reconcile,
+            o.order_code, p.gateway_reference, p.gateway_txn_id,
             p.gateway_created_at, p.paid_at, p.created_at AS payment_created_at
      FROM payment_refunds pr
      JOIN orders o ON o.id = pr.order_id
@@ -230,6 +249,41 @@ export async function reconcileInitiatedRefund(refundId, {
   if (!snapshot) return { outcome: 'not_found' };
   if (snapshot.status !== 'initiated') {
     return { outcome: 'already_terminal', refund: minimalRefund(snapshot) };
+  }
+
+  // Manual (admin-clicked) attempts are throttled and capped: the due
+  // sweeper query enforces schedule/bounds for background runs, but an
+  // admin click must not hammer the gateway every click or burn past the
+  // escalation cap. Escalated refunds are for manual resolution only.
+  if (actorId) {
+    if (isReconcileEscalated(snapshot.reconcile_attempts)) {
+      return {
+        outcome: 'escalated',
+        refund: minimalRefund(snapshot, {
+          reconcileAttempts: Number(snapshot.reconcile_attempts || 0),
+          escalated: true,
+        }),
+      };
+    }
+    if (snapshot.last_reconciled_at) {
+      // Elapsed is computed in SQL (TIMESTAMPDIFF against NOW()) so both
+      // clocks are the database session's; comparing a DB wall-clock value
+      // to the Node process clock breaks under differing timezones.
+      const elapsedSeconds = snapshot.seconds_since_reconcile !== null
+        && snapshot.seconds_since_reconcile !== undefined
+        ? Number(snapshot.seconds_since_reconcile)
+        : Math.floor((now.getTime() - new Date(snapshot.last_reconciled_at).getTime()) / 1000);
+      const minIntervalSeconds = MIN_MANUAL_RECONCILE_INTERVAL_MS / 1000;
+      if (elapsedSeconds < minIntervalSeconds) {
+        return {
+          outcome: 'throttled',
+          retryAfterSeconds: Math.max(1, Math.ceil(minIntervalSeconds - elapsedSeconds)),
+          refund: minimalRefund(snapshot, {
+            reconcileAttempts: Number(snapshot.reconcile_attempts || 0),
+          }),
+        };
+      }
+    }
   }
 
   const txnRef = snapshot.gateway_reference || snapshot.order_code;
@@ -268,10 +322,15 @@ export async function reconcileInitiatedRefund(refundId, {
       signatureValid,
       response: gatewayResponse,
     });
-    // A signed "success" for a different txn/amount proves nothing about
-    // this refund; treat it as ambiguous and keep waiting.
-    if (outcome.status === 'succeeded' && !isQueryDrResponseConsistent(gatewayResponse, {
-      txnRef, amount: snapshot.amount, tmnCode: config.tmnCode,
+    // A signed terminal answer about a different txn/amount/merchant proves
+    // nothing about this refund — success OR failure. Downgrade both to
+    // ambiguous so a mismatched "failed" can never invite a double-refunding
+    // retry. Success additionally requires a gateway transaction number.
+    if ((outcome.status === 'succeeded' || outcome.status === 'failed') && !isQueryDrResponseConsistent(gatewayResponse, {
+      txnRef,
+      amount: snapshot.amount,
+      tmnCode: config.tmnCode,
+      requireTransactionNo: outcome.status === 'succeeded',
     })) {
       outcome = {
         status: 'initiated',
@@ -307,6 +366,17 @@ export async function reconcileInitiatedRefund(refundId, {
     const rawJson = JSON.stringify(gatewayResponse);
 
     if (outcome.status === 'succeeded') {
+      const duplicate = await findSucceededRefundWithGatewayTxn(connection, outcome.transactionNo, refundId);
+      if (duplicate) {
+        outcome = {
+          status: 'initiated',
+          transactionNo: null,
+          reason: 'Mã giao dịch hoàn tiền mà cổng trả về đã thuộc về một yêu cầu hoàn tiền khác. Giữ trạng thái chờ đối soát.',
+        };
+      }
+    }
+
+    if (outcome.status === 'succeeded') {
       await connection.query(
         `UPDATE payment_refunds
          SET status = 'succeeded', gateway_txn_id = ?, failure_reason = NULL, raw_response = ?,
@@ -321,20 +391,19 @@ export async function reconcileInitiatedRefund(refundId, {
         transactionNo: outcome.transactionNo,
         source: 'querydr',
       });
-      if (actorId) {
-        await logAudit(connection, {
-          adminId: actorId,
-          action: 'doi_soat_hoan_tien_querydr',
-          targetType: 'payment_refund',
-          targetId: refundId,
-          metadata: {
-            maDonHang: order.order_code,
-            ketQua: 'succeeded',
-            maGiaoDichHoanTien: outcome.transactionNo,
-            soLanDoiSoat: attempts,
-          },
-        });
-      }
+      await logAudit(connection, {
+        adminId: actorId,
+        action: 'doi_soat_hoan_tien_querydr',
+        targetType: 'payment_refund',
+        targetId: refundId,
+        metadata: {
+          maDonHang: order.order_code,
+          ketQua: 'succeeded',
+          maGiaoDichHoanTien: outcome.transactionNo,
+          soLanDoiSoat: attempts,
+          nguon: actorId ? 'admin' : 'system',
+        },
+      });
       await connection.commit();
       return {
         outcome: 'succeeded',
@@ -352,20 +421,19 @@ export async function reconcileInitiatedRefund(refundId, {
          WHERE id = ?`,
         [outcome.reason.slice(0, 500), rawJson, attempts, actorId, refundId],
       );
-      if (actorId) {
-        await logAudit(connection, {
-          adminId: actorId,
-          action: 'doi_soat_hoan_tien_querydr',
-          targetType: 'payment_refund',
-          targetId: refundId,
-          metadata: {
-            maDonHang: order.order_code,
-            ketQua: 'failed',
-            lyDo: outcome.reason.slice(0, 500),
-            soLanDoiSoat: attempts,
-          },
-        });
-      }
+      await logAudit(connection, {
+        adminId: actorId,
+        action: 'doi_soat_hoan_tien_querydr',
+        targetType: 'payment_refund',
+        targetId: refundId,
+        metadata: {
+          maDonHang: order.order_code,
+          ketQua: 'failed',
+          lyDo: outcome.reason.slice(0, 500),
+          soLanDoiSoat: attempts,
+          nguon: actorId ? 'admin' : 'system',
+        },
+      });
       await connection.commit();
       return {
         outcome: 'failed',
@@ -395,13 +463,18 @@ export async function reconcileInitiatedRefund(refundId, {
         actorId, refundId,
       ],
     );
-    if (actorId && escalated) {
+    if (escalated) {
       await logAudit(connection, {
         adminId: actorId,
         action: 'hoan_tien_can_can_thiep_thu_cong',
         targetType: 'payment_refund',
         targetId: refundId,
-        metadata: { maDonHang: order.order_code, soLanDoiSoat: attempts, lyDo: failureReason.slice(0, 500) },
+        metadata: {
+          maDonHang: order.order_code,
+          soLanDoiSoat: attempts,
+          lyDo: failureReason.slice(0, 500),
+          nguon: actorId ? 'admin' : 'system',
+        },
       });
     }
     await connection.commit();
@@ -493,6 +566,16 @@ export async function manualResolveRefund(refundId, { resolution, reason, gatewa
       return {
         outcome: 'failed',
         refund: minimalRefund(refundRow, { status: 'failed', gatewayTxnId: gatewayTxnId || null }),
+      };
+    }
+
+    const duplicate = await findSucceededRefundWithGatewayTxn(connection, gatewayTxnId, refundId);
+    if (duplicate) {
+      await connection.rollback();
+      return {
+        outcome: 'duplicate_gateway_txn',
+        conflictingRefundId: duplicate.id,
+        refund: minimalRefund(refundRow),
       };
     }
 

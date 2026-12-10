@@ -2,7 +2,9 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 
 import {
+  isQueryDrResponseConsistent,
   isReconcileEscalated,
+  MIN_MANUAL_RECONCILE_INTERVAL_MS,
   MAX_REFUND_RECONCILE_ATTEMPTS,
   nextReconcileAt,
   reconcileDelayMs,
@@ -66,4 +68,26 @@ test('gateway config resolution reports missing VNPay settings', () => {
   });
   assert.equal(ready.ready, true);
   assert.equal(ready.config.tmnCode, 'TMN1');
+});
+
+test('QueryDR consistency requires command, merchant, txn ref, and amount to match', () => {
+  const base = {
+    vnp_Command: 'querydr',
+    vnp_TmnCode: 'TMN1',
+    vnp_TxnRef: 'ORDER-1',
+    vnp_Amount: '11500000',
+    vnp_TransactionNo: '14000088',
+  };
+  const expected = { txnRef: 'ORDER-1', amount: 115000, tmnCode: 'TMN1' };
+
+  assert.equal(isQueryDrResponseConsistent(base, expected), true);
+  assert.equal(isQueryDrResponseConsistent({ ...base, vnp_Command: 'refund' }, expected), false);
+  assert.equal(isQueryDrResponseConsistent({ ...base, vnp_TmnCode: 'OTHER' }, expected), false);
+  const { vnp_TmnCode: _tmn, ...withoutTmn } = base;
+  assert.equal(isQueryDrResponseConsistent(withoutTmn, expected), false);
+  assert.equal(isQueryDrResponseConsistent({ ...base, vnp_TxnRef: 'OTHER-TXN' }, expected), false);
+  assert.equal(isQueryDrResponseConsistent({ ...base, vnp_Amount: '999' }, expected), false);
+  assert.equal(isQueryDrResponseConsistent({ ...base, vnp_TransactionNo: '' }, { ...expected, requireTransactionNo: true }), false);
+  assert.equal(isQueryDrResponseConsistent({ ...base, vnp_TransactionNo: '' }, expected), true);
+  assert.equal(MIN_MANUAL_RECONCILE_INTERVAL_MS, 15 * 1000);
 });

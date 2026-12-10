@@ -1936,6 +1936,21 @@ router.post('/refunds/:id/reconcile', async (req, res, next) => {
         reason: result.reason,
       });
     }
+    if (result.outcome === 'escalated') {
+      return res.status(409).json({
+        error: 'Khoản hoàn tiền đã đạt số lần đối soát tối đa và cần quản trị viên xử lý thủ công.',
+        code: 'REFUND_RECONCILIATION_ESCALATED',
+        refund: result.refund,
+      });
+    }
+    if (result.outcome === 'throttled') {
+      return res.status(429).json({
+        error: `Vui lòng chờ ${result.retryAfterSeconds} giây trước khi đối soát lại khoản hoàn tiền này.`,
+        code: 'REFUND_RECONCILE_THROTTLED',
+        retryAfterSeconds: result.retryAfterSeconds,
+        refund: result.refund,
+      });
+    }
     return res.json({
       ok: true,
       outcome: result.outcome,
@@ -1972,6 +1987,14 @@ router.post('/refunds/:id/resolve', async (req, res, next) => {
         error: 'Yêu cầu hoàn tiền đã ở trạng thái cuối và không thể xử lý lại.',
         code: 'REFUND_ALREADY_TERMINAL',
         refund: result.refund,
+      });
+    }
+    if (result.outcome === 'duplicate_gateway_txn') {
+      return res.status(409).json({
+        error: 'Mã giao dịch hoàn tiền đã thuộc về một yêu cầu hoàn tiền khác.',
+        code: 'REFUND_GATEWAY_TXN_DUPLICATE',
+        refund: result.refund,
+        conflictingRefundId: result.conflictingRefundId,
       });
     }
     return res.json({
