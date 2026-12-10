@@ -55,5 +55,12 @@ test.describe('Customer journey', () => {
     await page.goto('/app/checkout');
     await expect(page.getByRole('main')).toBeVisible();
     await expectNoCriticalOrSeriousAxeViolations(page, 'customer checkout');
+
+    // Submit the COD order (default payment method): the built client must
+    // drive CSRF + Idempotency-Key through to order creation and land on
+    // the order-success page.
+    await page.getByRole('button', { name: /Đặt hàng/ }).first().click();
+    await expect(page).toHaveURL(/\/app\/order\/success\//, { timeout: 20_000 });
+    await expect(page.getByRole('main')).toBeVisible();
   });
 });
