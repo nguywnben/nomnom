@@ -36,6 +36,13 @@ export const REQUIRED_COLUMNS = {
   ],
   reviews: ['menu_item_id', 'is_edited'],
   refresh_tokens: ['is_remembered'],
+  payment_refunds: [
+    'reconcile_attempts',
+    'last_reconciled_at',
+    'next_reconcile_at',
+    'reconciled_by_admin_id',
+    'reconcile_note',
+  ],
   restaurant_address_change_requests: [
     'current_latitude',
     'current_longitude',
@@ -48,6 +55,7 @@ export const REQUIRED_INDEXES = {
   payments: ['uq_payments_gateway_reference'],
   reviews: ['unique_order_item'],
   wallet_transactions: ['uq_wallet_tx_reference'],
+  payment_refunds: ['idx_payment_refunds_reconcile'],
 };
 
 export const REQUIRED_ENUM_VALUES = {
