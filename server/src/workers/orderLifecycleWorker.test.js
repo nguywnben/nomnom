@@ -362,6 +362,7 @@ test('stop during the refund sweep starts no new refund attempts', async () => {
   assert.equal(reconcile.state.attemptsStarted, 1);
   assert.equal(result.refund.status, 'ok');
   assert.equal(result.refund.summary.stoppedEarly, true);
+  assert.equal(result.stoppedEarly, true, 'tick result propagates refund stoppedEarly');
   assert.equal(state.holder, null, 'lease released after refund-sweep stop');
 });
 

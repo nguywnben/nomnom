@@ -53,6 +53,14 @@ export function resolveOnceExitCode(result) {
   return result.errors > 0 ? 1 : 0;
 }
 
+// mysql2 pool.end() settles fulfilled+rejected when called concurrently
+// twice (signal path racing main), so share one end promise everywhere.
+let poolEndPromise = null;
+function endPoolOnce() {
+  poolEndPromise ??= pool.end().catch(() => {});
+  return poolEndPromise;
+}
+
 async function main() {
   const instanceId = defaultInstanceId(hostname());
   const logger = createWorkerLogger({ entryPoint: WORKER_ENTRY_POINT, instanceId });
@@ -67,7 +75,7 @@ async function main() {
       { event: 'worker.fatal_startup', error: error?.message ?? String(error) },
       'worker cannot reach a migrated database; run npm run db:migrate',
     );
-    await pool.end().catch(() => {});
+    await endPoolOnce();
     process.exit(1);
   }
 
@@ -90,7 +98,7 @@ async function main() {
       timeoutMs: options.shutdownTimeoutMs,
       run: async () => {
         await handle.stop();
-        await pool.end();
+        await endPoolOnce();
       },
     });
     const result = await handle.tickNow();
@@ -104,7 +112,7 @@ async function main() {
       },
       'single worker tick completed',
     );
-    await pool.end().catch(() => {});
+    await endPoolOnce();
     process.exitCode = resolveOnceExitCode(result);
     return;
   }
@@ -125,7 +133,7 @@ async function main() {
     timeoutMs: options.shutdownTimeoutMs,
     run: async () => {
       await handle.stop();
-      await pool.end();
+      await endPoolOnce();
     },
   });
 }

@@ -413,6 +413,7 @@ export async function runWorkerTick({
           shouldStop,
         });
         result.refund = { status: 'ok', summary };
+        if (summary?.stoppedEarly) result.stoppedEarly = true;
         logger.info(
           {
             event: 'worker.refund_reconcile_completed',
