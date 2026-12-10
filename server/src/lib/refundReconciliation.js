@@ -644,10 +644,11 @@ export async function manualResolveRefund(refundId, { resolution, reason, gatewa
  * or never scheduled but older than the grace window (process died between
  * initiation phase 1 and phase 2), and below the attempt cap. Escalated
  * rows are left for manual handling. One failing refund never stops the
- * rest of the batch.
+ * rest of the batch. `shouldStop` (worker graceful shutdown) prevents
+ * starting new attempts; the in-flight attempt always finishes.
  */
-export async function reconcileDueRefunds({ limit = 20, deadlineMs, fetchFn = globalThis.fetch, config, pool: db = pool, now = new Date() } = {}) {
-  const summary = { checked: 0, succeeded: 0, failed: 0, stillPending: 0, escalated: 0, errors: [], truncated: false };
+export async function reconcileDueRefunds({ limit = 20, deadlineMs, fetchFn = globalThis.fetch, config, pool: db = pool, now = new Date(), shouldStop } = {}) {
+  const summary = { checked: 0, succeeded: 0, failed: 0, stillPending: 0, escalated: 0, errors: [], truncated: false, stoppedEarly: false };
   const { ready, missing } = config ? { ready: true, missing: [] } : resolveRefundGatewayConfig();
   if (!ready) return { ...summary, notConfigured: true, missing };
 
@@ -674,6 +675,15 @@ export async function reconcileDueRefunds({ limit = 20, deadlineMs, fetchFn = gl
     : Math.max(0, Number(deadlineMs) || 0);
   const startedAtMs = Date.now();
   for (const row of rows) {
+    // Graceful worker shutdown (Slice 8 review): never START a new
+    // attempt once stopping. An attempt already in flight finishes (or
+    // hits its HTTP timeout) and finalizes atomically; the rest wait
+    // for the next tick. This bounds shutdown to one in-flight attempt.
+    if (shouldStop?.()) {
+      summary.stoppedEarly = true;
+      summary.truncated = true;
+      break;
+    }
     if (budgetMs !== null && Date.now() - startedAtMs >= budgetMs) {
       summary.truncated = true;
       break;
