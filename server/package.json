@@ -9,6 +9,7 @@
     "test": "node --test",
     "db:migrate": "node scripts/migrate.mjs",
     "db:migrate:status": "node scripts/migrate.mjs --status",
+    "db:preflight-driver-drop": "node scripts/preflight-drop-driver.mjs",
     "smoke:roles": "node scripts/smoke-three-roles.mjs",
     "backup:db": "node scripts/backup-database.mjs",
     "verify:restore": "node scripts/verify-backup-restore.mjs",
