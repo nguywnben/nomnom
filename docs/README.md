@@ -63,8 +63,6 @@ NomNom is a graduation project developed at **FPT Polytechnic** by a six-member 
 | [issues-wave-4.md](./planning/issues-wave-4.md) | Hợp đồng và tiêu chí nhận việc Wave 4 |
 | [wave-5-completed.md](./wave-5-completed.md) | Wave 5 finance, settings, notifications, chat, and verification evidence |
 | [issues-wave-5.md](./planning/issues-wave-5.md) | Wave 5 issue contracts and acceptance criteria |
-| [`tasks/plan.md`](../tasks/plan.md) | Thứ tự triển khai và dependency Wave 5 |
-| [`tasks/todo.md`](../tasks/todo.md) | Checklist khởi động, checkpoint và bàn giao Wave 5 |
 | [legacy-four-role](./archive/legacy-four-role/README.md) | Tài liệu thiết kế bốn vai trò đã ngừng sử dụng |
 
 ## Cơ sở dữ liệu
@@ -75,19 +73,9 @@ Schema + seed: [`database/nomnom.sql`](../database/nomnom.sql)
 mysql -u root -p nomnom < database/nomnom.sql
 ```
 
-Migration bổ sung (DB đã có từ trước):
+Migration (bắt buộc, kể cả DB đã có từ trước) — chỉ chạy qua migration runner,
+không pipe từng file SQL vào MySQL CLI:
 
 ```bash
-mysql -u root -p nomnom < database/migrations/20260530_restaurant_bank.sql
-```
-
-Migrations for Waves 4-5:
-
-```bash
-mysql -u root -p nomnom < database/migrations/20260711_wave4_foundation.sql
-mysql -u root -p nomnom < database/migrations/20260803_wave4_completion.sql
-mysql -u root -p nomnom < database/migrations/20260804_wave5_completion.sql
-mysql -u root -p nomnom < database/migrations/20260831_checkout_idempotency.sql
-mysql -u root -p nomnom < database/migrations/20260831_upload_ownership.sql
-mysql -u root -p nomnom < database/migrations/20260831_reconcile_demo_finance.sql
+cd server && npm run db:migrate && npm run db:migrate:status
 ```

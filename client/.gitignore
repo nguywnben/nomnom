@@ -25,3 +25,8 @@ dist-ssr
 
 # Windows: redirect kiểu `> NUL` trong Git Bash đôi khi tạo file tên NUL (rác), không phải thiết bị nul.
 NUL
+
+# Playwright E2E artifacts
+test-results/
+playwright-report/
+

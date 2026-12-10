@@ -59,18 +59,18 @@ export default function MobileTopBar() {
               'relative inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-md',
               onHeroDark ? 'text-on-dark transition-colors duration-300 ease-out hover:bg-canvas/10' : 'text-ink transition-colors duration-300 ease-out hover:bg-canvas-soft',
             )}
-            aria-label="Thông báo"
+            aria-label={`Thông báo${notifCount > 0 ? ` ${notifCount > 9 ? '9+' : notifCount}` : ''}`}
           >
             <Icon name="bell" size={18} />
             {notifCount > 0 && (
-              <span className={clsx(HEADER_ICON_BADGE, notifCount > 9 && 'min-w-[22px]')}>
+              <span aria-hidden="true" className={clsx(HEADER_ICON_BADGE, notifCount > 9 && 'min-w-[22px]')}>
                 {notifCount > 9 ? '9+' : notifCount}
               </span>
             )}
           </Link>
           {(!user || shopAsCustomer) && <button
             onClick={() => setCartOpen(true)}
-            aria-label="Cart"
+            aria-label={`Giỏ hàng${cartCount > 0 ? ` ${cartCount > 99 ? '99+' : cartCount}` : ''}`}
             className={clsx(
               'relative inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-md',
               onHeroDark ? 'text-on-dark transition-colors duration-300 ease-out hover:bg-canvas/10' : 'text-ink transition-colors duration-300 ease-out hover:bg-canvas-soft',
@@ -78,7 +78,7 @@ export default function MobileTopBar() {
           >
             <Icon name="cart" size={18} />
             {cartCount > 0 && (
-              <span className={clsx(HEADER_ICON_BADGE, cartCount > 9 && 'min-w-[22px]', cartCount > 99 && 'min-w-[26px]')}>{cartCount > 99 ? '99+' : cartCount}</span>
+              <span aria-hidden="true" className={clsx(HEADER_ICON_BADGE, cartCount > 9 && 'min-w-[22px]', cartCount > 99 && 'min-w-[26px]')}>{cartCount > 99 ? '99+' : cartCount}</span>
             )}
           </button>}
         </div>

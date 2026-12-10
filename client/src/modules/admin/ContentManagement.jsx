@@ -9,7 +9,7 @@ import ImageUploader from '../../components/ImageUploader.jsx';
 import Input, { Textarea } from '../../components/Input.jsx';
 import Modal from '../../components/Modal.jsx';
 import Switch from '../../components/Switch.jsx';
-import Tabs from '../../components/Tabs.jsx';
+import Tabs, { TabPanel } from '../../components/Tabs.jsx';
 import { useApp } from '../../context/AppContext.jsx';
 import {
   createAdminCuisineApi,
@@ -282,6 +282,7 @@ export default function ContentManagement() {
 
       {/* Main Tabs */}
       <Tabs
+        idPrefix="contentmgmt"
         size="sm"
         className="w-fit max-w-full"
         items={[
@@ -293,13 +294,12 @@ export default function ContentManagement() {
       />
 
       {/* TAB 1: BỐ CỤC TRANG CHỦ */}
-      {activeTab === 'home' && (
-        <div
-          id="tabpanel-home"
-          role="tabpanel"
-          aria-labelledby="tab-home"
-          className="space-y-base"
-        >
+      <TabPanel
+        id="contentmgmt-panel-home"
+        labelledBy="contentmgmt-tab-home"
+        hidden={activeTab !== 'home'}
+        className="space-y-base"
+      >
           {homeLoading || !homeConfig ? (
             <div className="py-section text-center text-body-sm text-body">
               Đang tải cấu hình trang chủ...
@@ -380,17 +380,15 @@ export default function ContentManagement() {
               </Card>
             </>
           )}
-        </div>
-      )}
+      </TabPanel>
 
       {/* TAB 2: LOẠI HÌNH ẨM THỰC */}
-      {activeTab === 'cuisines' && (
-        <div
-          id="tabpanel-cuisines"
-          role="tabpanel"
-          aria-labelledby="tab-cuisines"
-          className="space-y-base"
-        >
+      <TabPanel
+        id="contentmgmt-panel-cuisines"
+        labelledBy="contentmgmt-tab-cuisines"
+        hidden={activeTab !== 'cuisines'}
+        className="space-y-base"
+      >
           {/* Toolbar */}
           <div className="flex flex-col gap-sm sm:flex-row sm:items-center sm:justify-between">
             <div className="relative w-full sm:w-72 shrink-0 h-9">
@@ -564,8 +562,7 @@ export default function ContentManagement() {
               Xóa <strong className="text-ink">{deleteCuisineTarget?.name}</strong>? Thao tác này chỉ thực hiện được khi chưa có quán nào sử dụng loại này.
             </p>
           </Modal>
-        </div>
-      )}
+      </TabPanel>
     </div>
   );
 }

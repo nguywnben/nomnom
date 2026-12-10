@@ -691,18 +691,6 @@ export function createMerchantAddressChangeRequest(body) {
   return apiPost('/api/v1/merchant/me/address-change-requests', body);
 }
 
-export function fetchMerchantGhnProvinces() {
-  return apiGet('/api/v1/merchant/me/ghn/provinces');
-}
-
-export function fetchMerchantGhnDistricts(provinceId) {
-  return apiGet(`/api/v1/merchant/me/ghn/districts?provinceId=${encodeURIComponent(provinceId)}`);
-}
-
-export function fetchMerchantGhnWards(districtId) {
-  return apiGet(`/api/v1/merchant/me/ghn/wards?districtId=${encodeURIComponent(districtId)}`);
-}
-
 export function cancelMerchantAddressChangeRequest(requestId) {
   return apiPost(`/api/v1/merchant/me/address-change-requests/${encodeURIComponent(requestId)}/cancel`);
 }

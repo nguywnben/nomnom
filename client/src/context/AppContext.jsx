@@ -7,7 +7,7 @@ import {
   initialPayouts,
   initialChats,
   promoCodes,
-} from '../data/mock.js';
+} from '../data/seedDefaults.js';
 import { formatVnd } from '../lib/formatVnd.js';
 import { buildPermittedRoles } from '../lib/auth.js';
 import { canShopAsCustomer, getCustomerCartRestriction } from '../lib/customerCart.js';

@@ -17,7 +17,7 @@ NomNom is a graduation project developed at **FPT Polytechnic** by a six-member 
 | Nguyễn Thị Như Ngọc | Team Member |
 
 > [!NOTE]
-> This repository is an educational graduation project. It is suitable for learning, evaluation, and local demonstrations, but it has not yet completed a production security or reliability audit.
+> This repository is an educational graduation project. It is suitable for learning, evaluation, and local demonstrations. The PAND-10 production-readiness audit (Slices 1–10: dependency/security fixes, HttpOnly cookie auth + CSRF, payment concurrency, VNPay reconciliation, migration runner, standalone worker, WCAG 2.2 AA + Playwright E2E/axe gate) is implemented on `main`; the `v1.0.0` tag is pushed only after explicit human sign-off.
 
 ## Features
 
@@ -50,6 +50,7 @@ NomNom is a graduation project developed at **FPT Polytechnic** by a six-member 
 | Wave 4: VNPay, vouchers, merchant promotions, moderation | Implementation complete; sandbox acceptance pending credentials |
 | Wave 5: merchant finance, configuration, notifications, and chat | Complete and locally verified |
 | Final three-role scope and delivery flow | Complete and locally verified |
+| v1.0.0 production hardening (PAND-10 Slices 1–10) | Implemented; release tag pending human sign-off |
 
 See [completed-wave documentation](./docs/README.md), the [Wave 4 report](./docs/wave-4-completed.md), and the [Wave 5 report](./docs/wave-5-completed.md) for verified scope and remaining acceptance checks.
 
@@ -95,8 +96,8 @@ The application is a monorepo with role-oriented frontend modules and a single R
 
 ## Prerequisites
 
-- Node.js 18 or newer
-- npm 9 or newer
+- Node.js 22 or newer
+- npm 10 or newer (bundled with Node 22)
 - MySQL 8
 - Optional: Cloudinary account for uploads and SMTP credentials for real email delivery
 
@@ -119,16 +120,16 @@ mysql -u root -p -e "CREATE DATABASE IF NOT EXISTS nomnom"
 mysql -u root -p nomnom < database/nomnom.sql
 ```
 
-For a fresh Waves 4-5 environment, import the base file and then apply the migrations in order:
+The canonical dump already contains the current schema. Apply the versioned migrations
+(pre-deploy step, idempotent — safe to re-run):
 
 ```bash
-mysql -u root -p nomnom < database/migrations/20260711_wave4_foundation.sql
-mysql -u root -p nomnom < database/migrations/20260803_wave4_completion.sql
-mysql -u root -p nomnom < database/migrations/20260804_wave5_completion.sql
+cd server && npm run db:migrate && npm run db:migrate:status
 ```
 
-The API also performs idempotent startup checks for the Wave 4-5 additions, checkout idempotency,
-and upload ownership. Review [database migrations](./database/migrations/) before applying migrations to an existing shared database.
+The API does not run DDL at boot; migrations are tracked in the `schema_migrations` table
+under an advisory lock. See [database migrations](./database/migrations/) and
+[docs/RELEASE_RUNBOOK.md](./docs/RELEASE_RUNBOOK.md).
 
 ### 3. Configure and run the API
 
@@ -164,10 +165,18 @@ Copy the committed example files; never commit real `.env` files.
 | `DB_HOST`, `DB_PORT`, `DB_USER`, `DB_PASSWORD`, `DB_NAME` | Yes locally | Individual MySQL connection settings |
 | `CORS_ORIGIN` | Yes | Allowed frontend origin |
 | `JWT_SECRET` | Yes | JWT signing secret; replace the example value |
-| `JWT_ACCESS_TTL`, `JWT_REFRESH_DAYS` | No | Token lifetimes |
+| `JWT_ACCESS_TTL`, `JWT_REFRESH_DAYS`, `JWT_REFRESH_SESSION_DAYS` | No | Token lifetimes |
 | `CLOUDINARY_*` | For uploads | Cloudinary credentials |
 | `SMTP_*` | For real email | SMTP transport; development logs OTP when omitted |
 | `VNPAY_TMN_CODE`, `VNPAY_HASH_SECRET` | For VNPay | Sandbox merchant credentials; never commit them |
+| `VNPAY_URL` | For VNPay | Checkout redirect URL (payment page) |
+| `VNPAY_API_URL`, `VNPAY_RETURN_URL` | For VNPay | Refund/QueryDR endpoint and browser return URL |
+| `VNPAY_IPN_URL` | For VNPay | IPN callback URL — configured in the VNPay merchant portal (not read in `server/src/`); must point to `/api/v1/payments/vnpay/ipn` |
+| `RESEND_API_KEY`, `RESEND_FROM` | No | Resend email transport alternative to SMTP |
+| `ORS_API_KEY`, `ORS_API_BASE_URL` | No | OpenRouteService routing for delivery quotes; empty = Haversine estimate |
+| `DEMO_MODE`, `ALLOW_PROD_DEMO` | No | Opt-in demo mode (default off); production boot refuses it without `ALLOW_PROD_DEMO=true` |
+| `TRUST_PROXY` | No | Proxy hops for correct `req.ip`; empty = 1 in production, false locally |
+| `COOKIE_SAMESITE`, `COOKIE_SECURE` | No | Refresh/CSRF cookie attributes (`lax` default; `none` requires Secure) |
 | `ORDER_EXPIRY_BATCH_SIZE` | No | Worker batch size, defaults to 100 and caps at 500 |
 | `ENABLE_INLINE_WORKER` | No | `true`/`false` override for running order sweeps in the web process; empty = false in production (run `npm run start:worker` separately), true in dev |
 | `WORKER_INTERVAL_MS` | No | Worker tick interval in ms, defaults to 60000 (min 250) |
@@ -179,6 +188,7 @@ Copy the committed example files; never commit real `.env` files.
 | Variable | Required | Purpose |
 |---|---|---|
 | `VITE_API_URL` | No locally | API origin; empty uses the Vite `/api` proxy |
+| `VITE_DEMO_MODE` | No | `true` shows DemoBanner + login quick-login (default off) |
 
 See [server/.env.example](./server/.env.example), [client/.env.example](./client/.env.example), and the [authentication guide](./docs/AUTH.md).
 
@@ -193,10 +203,13 @@ Run commands from the relevant package directory.
 | Client | `npm run lint` | Run ESLint |
 | Client | `npm test` | Run focused Node regression tests |
 | Client | `npm run preview` | Preview the production build |
+| Client | `npm run test:e2e` | Playwright E2E journeys + axe WCAG 2.2 AA (needs API + MySQL running) |
 | Server | `npm run dev` | Start the API with Node watch mode |
 | Server | `npm start` | Start the API without watch mode |
-| Server | `npm test` | Run VNPay and voucher regression tests |
+| Server | `npm test` | Run auth/CSRF, security-limit, concurrency, migration, worker, VNPay and voucher tests (207) |
 | Server | `npm run smoke:roles` | Verify three-role access and cross-role denial |
+| Server | `npm run db:migrate` / `db:migrate:status` | Apply / inspect versioned SQL migrations |
+| Server | `npm run start:worker` | Standalone order-lifecycle + refund-reconciliation worker |
 | Server | `npm run backup:db` | Create a consistent SQL backup in `backups/` |
 
 ## Demo Accounts
@@ -230,10 +243,24 @@ Regression tests cover checkout validation/idempotency, order transitions, VNPay
 contracts, vouchers, payout, security limits and upload ownership. Also smoke-test all three authenticated
 role flows. Live VNPay payment and refund checks require sandbox credentials.
 
+Browser E2E (Playwright + axe WCAG 2.2 AA, Chromium) covers landing, three-role login, the customer
+browse→restaurant→add-to-cart→dish→checkout journey, and merchant/admin orders pages. It runs against
+the production build with a live API + MySQL:
+
+```bash
+# terminal 1: API (cd server; cp .env.example .env; npm run db:migrate; npm run dev)
+cd client
+npx playwright install chromium   # first run only
+npm run test:e2e
+```
+
+CI (`.github/workflows/quality-gate.yml`) runs client, server (incl. `smoke:roles`), and E2E/axe jobs.
+
 For the final local gate, set `NOMNOM_DEMO_PASSWORD` without committing it and run:
 
 ```bash
 node scripts/verify-release.mjs --rounds 2 --smoke
+# add --e2e to also run the Playwright/axe suite each round (API must be running)
 ```
 
 See [release operations](./docs/RELEASE_RUNBOOK.md), the [8–12 minute demo](./docs/DEMO_RUNBOOK.md),
@@ -257,10 +284,10 @@ and [known limitations](./docs/KNOWN_LIMITATIONS.md) before the defense.
 
 ## Roadmap
 
-- Browser E2E and broader concurrency/load coverage
-- Production security, reliability, observability, and deployment hardening
+- Browser matrix (Firefox/WebKit) and broader concurrency/load coverage
+- Observability and deployment hardening beyond the v1.0.0 gate
 
-Detailed planning lives in [docs/planning](./docs/planning/) and [tasks](./tasks/).
+Detailed planning lives in [docs/planning](./docs/planning/).
 
 ## Contributing
 

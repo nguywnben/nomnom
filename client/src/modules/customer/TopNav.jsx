@@ -135,11 +135,11 @@ export default function TopNav() {
                 ? 'border border-canvas/30 bg-canvas/15 text-on-dark hover:bg-canvas/20'
                 : 'border border-hairline-strong bg-surface-card text-ink hover:bg-canvas-soft',
             )}
-            aria-label="Thông báo"
+            aria-label={`Thông báo${notifCount > 0 ? ` ${notifCount > 9 ? '9+' : notifCount}` : ''}`}
           >
             <Icon name="bell" size={18} />
             {notifCount > 0 && (
-              <span className={clsx(HEADER_NAV_BUTTON_BADGE, notifCount > 9 && 'min-w-[22px]')}>
+              <span aria-hidden="true" className={clsx(HEADER_NAV_BUTTON_BADGE, notifCount > 9 && 'min-w-[22px]')}>
                 {notifCount > 9 ? '9+' : notifCount}
               </span>
             )}
@@ -152,7 +152,6 @@ export default function TopNav() {
                 ? 'border border-canvas/30 bg-canvas/15 text-on-dark hover:bg-canvas/20'
                 : 'border border-hairline-strong bg-surface-card text-ink hover:bg-canvas-soft',
             )}
-            aria-label="Mở giỏ hàng"
           >
             <span className="inline-flex h-10 w-10 shrink-0 items-center justify-center">
               <Icon name="cart" size={18} />

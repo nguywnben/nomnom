@@ -8,6 +8,7 @@ import Drawer from '../../components/Drawer.jsx';
 import Icon from '../../components/Icon.jsx';
 import Logo from '../../components/Logo.jsx';
 import Modal from '../../components/Modal.jsx';
+import SkipLink from '../../components/SkipLink.jsx';
 import { useApp } from '../../context/AppContext.jsx';
 import { useUnreadNotificationCount } from '../../hooks/useUnreadNotificationCount.js';
 import { scheduleRoutePreload } from '../../lib/routePreload.js';
@@ -83,6 +84,7 @@ export default function AdminLayout() {
 
   return (
     <div className="flex min-h-screen bg-canvas-soft">
+      <SkipLink />
       {/* Desktop sidebar — persistent, collapsible */}
       <aside
         className={clsx(
@@ -176,7 +178,7 @@ export default function AdminLayout() {
           </div>
         </header>
 
-        <main className="flex-1 overflow-y-auto p-base md:p-xl">
+        <main id="main-content" tabIndex={-1} className="flex-1 overflow-y-auto p-base md:p-xl focus:outline-none">
           <Outlet />
         </main>
       </div>

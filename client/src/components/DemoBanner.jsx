@@ -47,7 +47,7 @@ export default function DemoBanner() {
         <button
           type="button"
           onClick={handleDismiss}
-          className="text-muted hover:text-ink p-1 rounded transition-colors shrink-0"
+          className="grid h-7 w-7 shrink-0 place-items-center rounded text-muted transition-colors hover:text-ink focus:outline-none focus-visible:ring-2 focus-visible:ring-primary"
           aria-label="Đóng thông báo"
           title="Đóng thông báo"
         >

@@ -26,7 +26,10 @@ const icons = {
 
 export default function ToastViewport() {
   const { toasts, dismissToast } = useApp();
-  if (!toasts || toasts.length === 0) return null;
+  // The live region stays mounted even when empty: screen readers reliably
+  // announce content inserted into an existing `aria-live` region, but often
+  // miss announcements when the region itself mounts together with content.
+  const visibleToasts = toasts ?? [];
 
   const content = (
     // Mobile: top, below safe-area + ~12px breathing room from the mobile top
@@ -42,7 +45,7 @@ export default function ToastViewport() {
         'md:inset-x-auto md:top-auto md:bottom-base md:right-base md:items-stretch',
       )}
     >
-      {toasts.map((t) => (
+      {visibleToasts.map((t) => (
         <div
           key={t.id}
           className={clsx(
@@ -78,7 +81,7 @@ export default function ToastViewport() {
           </div>
           <button
             onClick={() => dismissToast(t.id)}
-            className="text-body hover:text-ink"
+            className="grid h-6 w-6 shrink-0 place-items-center rounded-sm text-body hover:text-ink focus:outline-none focus-visible:ring-2 focus-visible:ring-primary"
             aria-label="Đóng"
           >
             <Icon name="close" size={14} />

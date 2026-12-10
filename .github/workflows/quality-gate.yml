@@ -78,8 +78,94 @@ jobs:
           npm run db:migrate:status
       - run: npm test
         working-directory: server
+      - name: Start API and run three-role smoke
+        working-directory: server
+        env:
+          NOMNOM_DEMO_PASSWORD: password123
+        run: |
+          node src/index.js > /tmp/api.log 2>&1 &
+          trap 'kill %1 2>/dev/null || true' EXIT
+          for attempt in $(seq 1 30); do
+            if curl -fs http://127.0.0.1:3000/api/health; then break; fi
+            sleep 1
+          done
+          curl -fs http://127.0.0.1:3000/api/health
+          npm run smoke:roles
       - name: Check server syntax
         shell: bash
         run: find server/src server/scripts \( -name '*.js' -o -name '*.mjs' \) -print0 | xargs -0 -n1 node --check
       - run: npm audit --audit-level=high
         working-directory: server
+
+  e2e:
+    name: E2E journeys and axe accessibility
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    services:
+      mysql:
+        image: mysql:8.4
+        env:
+          MYSQL_ALLOW_EMPTY_PASSWORD: 'yes'
+          MYSQL_DATABASE: nomnom
+        ports:
+          - 3306:3306
+        options: >-
+          --health-cmd="mysqladmin ping -h localhost"
+          --health-interval=10s
+          --health-timeout=5s
+          --health-retries=10
+    env:
+      DB_HOST: 127.0.0.1
+      DB_PORT: 3306
+      DB_USER: root
+      DB_PASSWORD: ''
+      DB_NAME: nomnom
+      JWT_SECRET: ci-e2e-${{ github.run_id }}-${{ github.sha }}
+      NODE_ENV: test
+      CORS_ORIGIN: http://127.0.0.1:4173
+      ENABLE_INLINE_WORKER: 'false'
+      NOMNOM_DEMO_PASSWORD: password123
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: client/package-lock.json
+      - run: npm ci
+        working-directory: server
+      - run: npm ci
+        working-directory: client
+      - name: Import test database
+        run: mysql --host=127.0.0.1 --user=root nomnom < database/nomnom.sql
+      - name: Run migrations (pre-deploy step)
+        working-directory: server
+        run: npm run db:migrate
+      - name: Start API
+        working-directory: server
+        run: |
+          node src/index.js > /tmp/api.log 2>&1 &
+          for attempt in $(seq 1 30); do
+            if curl -fs http://127.0.0.1:3000/api/health; then break; fi
+            sleep 1
+          done
+          curl -fs http://127.0.0.1:3000/api/health
+      - name: Install Playwright Chromium
+        working-directory: client
+        run: npx playwright install --with-deps chromium
+      - name: Run Playwright E2E and axe accessibility checks
+        working-directory: client
+        run: npm run test:e2e
+      - name: Preserve API log on failure
+        if: failure()
+        run: cp /tmp/api.log ./api-e2e.log || true
+      - name: Upload Playwright report on failure
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: playwright-report
+          path: |
+            client/playwright-report
+            client/test-results
+            api-e2e.log
+          retention-days: 7

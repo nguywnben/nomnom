@@ -141,7 +141,7 @@ export default function MerchantWallet() {
                       <div className="text-body-sm font-semibold text-ink">{TYPE_LABEL[item.type] || item.type}</div>
                       <div className="text-caption text-body">{item.description || 'Giao dịch ví'} · {new Date(item.createdAt).toLocaleString('vi-VN')}</div>
                     </div>
-                    <div className={'nums text-body-sm font-semibold ' + (credit ? 'text-success' : 'text-error')}>
+                    <div className={'nums text-body-sm font-semibold ' + (credit ? 'text-[#166534]' : 'text-error')}>
                       {credit ? '+' : '-'}{formatVnd(item.amount)}
                     </div>
                     <div className="nums text-caption text-body sm:text-right">Còn {formatVnd(item.balanceAfter)}</div>

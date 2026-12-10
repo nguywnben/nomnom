@@ -1,4 +1,4 @@
-# NomNom Release Runbook — Báo cáo 03/09/2026
+# NomNom Release Runbook — v1.0.0
 
 ## Phạm vi bản phát hành
 
@@ -160,7 +160,32 @@ Remove-Item Env:NOMNOM_DEMO_PASSWORD
 ```
 
 Mỗi vòng chạy client lint/test/build, server tests/syntax, audit dependency và authorization
-smoke cho ba vai trò. Chỉ GO khi hai vòng liên tiếp cùng xanh.
+smoke cho ba vai trò. Thêm `--e2e` để chạy thêm Playwright E2E + axe mỗi vòng (API phải đang chạy).
+Chỉ GO khi hai vòng liên tiếp cùng xanh.
+
+Quality gate trên GitHub Actions (`.github/workflows/quality-gate.yml`) gồm ba job: client
+(lint/test/build/audit), server (MySQL 8.4 import + migrate x2 + test + boot API chạy
+`smoke:roles` + syntax + audit), và E2E (MySQL + migrate + API + Chromium chạy
+`npm run test:e2e` trong `client/`, gồm axe WCAG 2.2 AA — 0 vi phạm critical/serious).
+
+Chạy E2E tại máy local: khởi động MySQL + API trước (mục 3), rồi trong `client/`:
+
+```bash
+npx playwright install chromium   # lần đầu
+npm run test:e2e
+```
+
+Suite dùng lại phiên đăng nhập qua API cho từng test (refresh token xoay vòng nên không tái sử
+dụng `storageState` dùng chung) và gộp mỗi vai trò thành một journey dài để không chạm rate
+limit xác thực của API.
+
+Giới hạn xác thực API (60 request/5 phút/IP trên nhóm `/api/v1/auth`, lưu trong bộ nhớ tiến
+trình) có nghĩa là **một vòng `--smoke --e2e` gộp chung một tiến trình API sẽ chạm 429** ở
+test đăng nhập cuối (đã kiểm chứng tại máy). Quy trình hai vòng E2E liên tiếp: chạy
+`--rounds 1 --e2e` hai lần trên cùng một DB, **khởi động lại API giữa hai vòng** để mở cửa sổ
+rate limit mới (DB dùng lại được — fixture sweep của Slice 6 đã tự dọn từ Slice 10). Vòng
+`--rounds 2 --smoke` chạy nguyên văn trên một DB/API không bị ảnh hưởng (smoke tốn ít
+auth call hơn nhiều). CI không gặp giới hạn này vì smoke và E2E ở hai job/tiến trình riêng.
 
 ## 6. Build artifact
 
