@@ -26,6 +26,13 @@ export default defineConfig([
     },
   },
   {
+    // Playwright E2E runs in Node, not the browser.
+    files: ['e2e/**/*.{js,jsx}', 'playwright.config.js', 'vite.config.js'],
+    languageOptions: {
+      globals: globals.node,
+    },
+  },
+  {
     files: ['src/components/onboarding/shared.jsx'],
     rules: {
       'react-refresh/only-export-components': 'off',
