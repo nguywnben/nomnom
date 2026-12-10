@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
-import { classifyRefundGatewayResult, classifyRefundTransportError } from './refundState.js';
+import { classifyQueryDrGatewayResult, classifyRefundGatewayResult, classifyRefundTransportError } from './refundState.js';
 
 test('confirmed signed VNPay success completes the refund', () => {
   assert.deepEqual(classifyRefundGatewayResult({
@@ -48,4 +48,42 @@ test('timeout remains pending because the gateway may have processed the request
   const result = classifyRefundTransportError(error);
   assert.equal(result.status, 'initiated');
   assert.match(result.reason, /đối soát/);
+});
+
+test('QueryDR signed success confirms the refund completed', () => {
+  assert.deepEqual(classifyQueryDrGatewayResult({
+    httpOk: true,
+    signatureValid: true,
+    response: { vnp_ResponseCode: '00', vnp_TransactionStatus: '00', vnp_TransactionNo: '14000002' },
+  }), { status: 'succeeded', transactionNo: '14000002', reason: null });
+});
+
+test('QueryDR signed pending status stays initiated for a later retry', () => {
+  const result = classifyQueryDrGatewayResult({
+    httpOk: true,
+    signatureValid: true,
+    response: { vnp_ResponseCode: '00', vnp_TransactionStatus: '01' },
+  });
+  assert.equal(result.status, 'initiated');
+  assert.match(result.reason, /xử lý|chưa hoàn tất/i);
+});
+
+test('QueryDR signed terminal failure is failed so the refund may be retried', () => {
+  const result = classifyQueryDrGatewayResult({
+    httpOk: true,
+    signatureValid: true,
+    response: { vnp_ResponseCode: '00', vnp_TransactionStatus: '02', vnp_Message: 'Refund failed' },
+  });
+  assert.equal(result.status, 'failed');
+  assert.match(result.reason, /Refund failed/);
+});
+
+test('QueryDR unverifiable response stays initiated to avoid a double refund', () => {
+  const result = classifyQueryDrGatewayResult({
+    httpOk: true,
+    signatureValid: false,
+    response: { vnp_ResponseCode: '00', vnp_TransactionStatus: '00' },
+  });
+  assert.equal(result.status, 'initiated');
+  assert.match(result.reason, /xác minh/);
 });
