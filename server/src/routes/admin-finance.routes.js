@@ -4,6 +4,7 @@ import { requireAuth } from '../middleware/auth.js';
 import { maskBankAccount, resolvePayoutTransition } from '../lib/payout.js';
 import { PLATFORM_CONFIG_RULES, validatePlatformConfig } from '../lib/platformConfig.js';
 import { logAudit } from '../lib/audit.js';
+import { resolveFinancialRange } from '../lib/dateRange.js';
 
 const router = Router();
 router.use(requireAuth);
@@ -196,50 +197,38 @@ router.patch('/payouts/:id', async (req, res, next) => {
   }
 });
 
-function financialRange(query = {}) {
-  const { range: raw, fromDate, toDate } = query;
-  if (fromDate && toDate) {
-    const from = String(fromDate).slice(0, 10);
-    const to = String(toDate).slice(0, 10);
-    return {
-      range: 'custom',
-      where: `o.delivered_at >= '${from} 00:00:00' AND o.delivered_at <= '${to} 23:59:59'`,
-      refundWhere: `completed_at >= '${from} 00:00:00' AND completed_at <= '${to} 23:59:59'`,
-      fromDate: from,
-      toDate: to,
-    };
-  }
-  if (raw === 'today') return { range: 'today', where: 'o.delivered_at >= CURDATE()', refundWhere: 'completed_at >= CURDATE()' };
-  if (raw === 'week' || raw === '7d') return { range: 'week', where: 'o.delivered_at >= DATE_SUB(CURDATE(), INTERVAL 6 DAY)', refundWhere: 'completed_at >= DATE_SUB(CURDATE(), INTERVAL 6 DAY)' };
-  if (raw === 'quarter' || raw === '90d') return { range: 'quarter', where: 'o.delivered_at >= DATE_SUB(CURDATE(), INTERVAL 89 DAY)', refundWhere: 'completed_at >= DATE_SUB(CURDATE(), INTERVAL 89 DAY)' };
-  if (raw === 'all') return { range: 'all', where: '1 = 1', refundWhere: '1 = 1' };
-  return { range: 'month', where: 'o.delivered_at >= DATE_SUB(CURDATE(), INTERVAL 29 DAY)', refundWhere: 'completed_at >= DATE_SUB(CURDATE(), INTERVAL 29 DAY)' };
-}
-
 router.get('/financial', async (req, res, next) => {
   try {
-    const selected = financialRange(req.query);
+    const selected = resolveFinancialRange(req.query);
+    if (!selected.ok) {
+      return res.status(400).json({ error: selected.error });
+    }
     const [[metrics]] = await pool.query(
       "SELECT COUNT(*) AS deliveredOrders, COALESCE(SUM(o.total_amount), 0) AS gmv, COALESCE(SUM(o.platform_fee), 0) AS platformFee, COALESCE(SUM(o.merchant_earning), 0) AS merchantNet, COALESCE(AVG(o.total_amount), 0) AS averageOrder FROM orders o WHERE o.status = 'delivered' AND " + selected.where,
+      selected.params,
     );
     const [[payouts]] = await pool.query(
       "SELECT COALESCE(SUM(status = 'pending'), 0) AS pendingCount, COALESCE(SUM(status = 'approved'), 0) AS approvedCount, COALESCE(SUM(CASE WHEN status = 'completed' THEN amount ELSE 0 END), 0) AS completedAmount FROM payout_requests pr JOIN wallets w ON w.id = pr.wallet_id WHERE w.owner_type = 'merchant'",
     );
     const [[refunds]] = await pool.query(
       "SELECT COUNT(*) AS refundCount, COALESCE(SUM(amount), 0) AS refundAmount FROM payment_refunds WHERE status = 'succeeded' AND " + selected.refundWhere,
+      selected.refundParams,
     );
     const [series] = await pool.query(
       "SELECT DATE_FORMAT(o.delivered_at, '%Y-%m-%d') AS date, COUNT(*) AS orderCount, COALESCE(SUM(o.total_amount), 0) AS gmv, COALESCE(SUM(o.platform_fee), 0) AS platformFee, COALESCE(SUM(o.merchant_earning), 0) AS merchantNet FROM orders o WHERE o.status = 'delivered' AND " + selected.where + " GROUP BY DATE_FORMAT(o.delivered_at, '%Y-%m-%d') ORDER BY date ASC",
+      selected.params,
     );
 
     // Payment Methods Breakdown
     const [paymentRows] = await pool.query(
       "SELECT COALESCE(o.payment_method, 'cod') AS method, COUNT(*) AS count, COALESCE(SUM(o.total_amount), 0) AS amount FROM orders o WHERE o.status = 'delivered' AND " + selected.where + " GROUP BY COALESCE(o.payment_method, 'cod')",
+      selected.params,
     );
 
     // Top 5 Performing Restaurants by GMV
     const [topRestaurants] = await pool.query(
       "SELECT r.id, r.name, r.slug, COUNT(o.id) AS deliveredOrders, COALESCE(SUM(o.total_amount), 0) AS gmv, COALESCE(SUM(o.platform_fee), 0) AS platformFee, COALESCE(SUM(o.merchant_earning), 0) AS merchantNet FROM orders o JOIN restaurants r ON o.restaurant_id = r.id WHERE o.status = 'delivered' AND " + selected.where + " GROUP BY r.id, r.name, r.slug ORDER BY gmv DESC LIMIT 5",
+      selected.params,
     );
 
     return res.json({
