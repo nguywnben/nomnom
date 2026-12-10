@@ -1705,8 +1705,7 @@ router.post('/orders/:id/cancel', async (req, res, next) => {
       transactionNo: paymentSnapshot.gateway_txn_id,
       transactionDate: formatVnpayDate(new Date(paymentSnapshot.gateway_created_at || paymentSnapshot.paid_at || paymentSnapshot.created_at)),
       createBy: req.auth.userId,
-      ipAddress: String(req.headers['x-forwarded-for'] || req.socket.remoteAddress || '127.0.0.1')
-        .split(',')[0].trim().replace(/^::ffff:/, ''),
+      ipAddress: String(req.ip || req.socket?.remoteAddress || '127.0.0.1').replace(/^::ffff:/, ''),
       orderInfo: 'Hoan tien don hang ' + orderSnapshot.order_code,
     });
 

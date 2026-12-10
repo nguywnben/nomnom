@@ -5,18 +5,9 @@ import {
   timingSafeTokenEqual,
 } from '../lib/cookies.js';
 
-export function getAllowedOrigins(env = process.env) {
-  const raw = String(env?.CORS_ORIGIN ?? '').trim();
-  if (!raw) return ['http://localhost:5173'];
-  return raw
-    .split(',')
-    .map((origin) => origin.trim())
-    .filter(Boolean);
-}
+import { getAllowedOrigins, isOriginAllowed } from './security.js';
 
-export function isOriginAllowed(origin, allowedOrigins) {
-  return allowedOrigins.includes(origin);
-}
+export { getAllowedOrigins, isOriginAllowed };
 
 function forbidden(res, code, message) {
   return res.status(403).json({ error: message, code });

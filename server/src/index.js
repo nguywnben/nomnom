@@ -28,12 +28,19 @@ import { canAutomaticallyCancelOrder } from './lib/orderExpiry.js';
 import { normalizeWorkerBatchSize } from './lib/workerBatch.js';
 import pool, { verifyDbConnection } from './db/pool.js';
 import { assertRequiredSchema } from './lib/schemaCheck.js';
-import { createRateLimiter, securityHeaders } from './middleware/security.js';
+import {
+  assertCorsConfig,
+  createRateLimiter,
+  getAllowedOrigins,
+  resolveTrustProxy,
+  securityHeaders,
+} from './middleware/security.js';
 import { assertJwtSecretStrong } from './lib/auth.js';
 import { assertCookieConfig } from './lib/cookies.js';
 
 assertJwtSecretStrong();
 assertCookieConfig();
+assertCorsConfig();
 assertDemoModeAllowedInProduction();
 
 const app = express();
@@ -43,10 +50,19 @@ const orderExpiryBatchSize = normalizeWorkerBatchSize(process.env.ORDER_EXPIRY_B
 let orderExpiryWorkerRunning = false;
 
 app.disable('x-powered-by');
+// Derive req.ip from TRUST_PROXY (Express/proxy-addr); never parse
+// X-Forwarded-For manually, which lets clients spoof their IP.
+app.set('trust proxy', resolveTrustProxy());
+const allowedOrigins = getAllowedOrigins();
 app.use(securityHeaders);
 app.use(
   cors({
-    origin: process.env.CORS_ORIGIN ?? 'http://localhost:5173',
+    origin(origin, callback) {
+      if (!origin || allowedOrigins.includes(origin)) {
+        return callback(null, true);
+      }
+      return callback(null, false);
+    },
     credentials: true,
   }),
 );

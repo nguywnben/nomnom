@@ -35,8 +35,16 @@ import {
 import { normalizeRoles } from '../lib/roles.js';
 import { loadPartnerAccess } from '../lib/partnerAccess.js';
 import { assertNotProtectedDemoUser } from '../lib/demoGuard.js';
+import {
+  createLoginRateLimiter,
+  createOtpSendRateLimiter,
+  createOtpVerifyRateLimiter,
+} from '../middleware/security.js';
 
 const router = Router();
+const loginRateLimit = createLoginRateLimiter();
+const otpSendRateLimit = createOtpSendRateLimiter();
+const otpVerifyRateLimit = createOtpVerifyRateLimiter();
 
 async function loadRoles(userId) {
   const [rows] = await pool.query(
@@ -148,7 +156,7 @@ function parseRegisterBody(body) {
  * POST /api/v1/auth/register/send-code
  * Lưu thông tin đăng ký tạm và gửi mã OTP qua email.
  */
-router.post('/register/send-code', async (req, res, next) => {
+router.post('/register/send-code', otpSendRateLimit, async (req, res, next) => {
   try {
     const parsed = parseRegisterBody(req.body);
     if (parsed.error) {
@@ -180,7 +188,7 @@ router.post('/register/send-code', async (req, res, next) => {
  * POST /api/v1/auth/register/resend-code
  * Body: { email }
  */
-router.post('/register/resend-code', async (req, res, next) => {
+router.post('/register/resend-code', otpSendRateLimit, async (req, res, next) => {
   try {
     const email = String(req.body?.email ?? '')
       .trim()
@@ -212,7 +220,7 @@ router.post('/register/resend-code', async (req, res, next) => {
  * POST /api/v1/auth/register/verify
  * Body: { email, code } — hoàn tất đăng ký sau khi nhập OTP.
  */
-router.post('/register/verify', async (req, res, next) => {
+router.post('/register/verify', otpVerifyRateLimit, async (req, res, next) => {
   try {
     const email = String(req.body?.email ?? '')
       .trim()
@@ -261,7 +269,7 @@ router.post('/register/verify', async (req, res, next) => {
  * POST /api/v1/auth/forgot-password/send-code
  * Body: { email }
  */
-router.post('/forgot-password/send-code', async (req, res, next) => {
+router.post('/forgot-password/send-code', otpSendRateLimit, async (req, res, next) => {
   try {
     const email = String(req.body?.email ?? '')
       .trim()
@@ -289,7 +297,7 @@ router.post('/forgot-password/send-code', async (req, res, next) => {
  * POST /api/v1/auth/forgot-password/resend-code
  * Body: { email }
  */
-router.post('/forgot-password/resend-code', async (req, res, next) => {
+router.post('/forgot-password/resend-code', otpSendRateLimit, async (req, res, next) => {
   try {
     const email = String(req.body?.email ?? '')
       .trim()
@@ -315,7 +323,7 @@ router.post('/forgot-password/resend-code', async (req, res, next) => {
  * POST /api/v1/auth/forgot-password/verify
  * Body: { email, code }
  */
-router.post('/forgot-password/verify', async (req, res, next) => {
+router.post('/forgot-password/verify', otpVerifyRateLimit, async (req, res, next) => {
   try {
     const email = String(req.body?.email ?? '')
       .trim()
@@ -379,7 +387,7 @@ router.post('/forgot-password/reset', async (req, res, next) => {
  * POST /api/v1/auth/login
  * Body: { email, password, rememberMe?: boolean }
  */
-router.post('/login', async (req, res, next) => {
+router.post('/login', loginRateLimit, async (req, res, next) => {
   try {
     const email = String(req.body?.email ?? '')
       .trim()
