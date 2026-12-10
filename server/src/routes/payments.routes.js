@@ -202,8 +202,13 @@ router.post('/vnpay', requireAuth, ensureCustomer, createVnpayPayment);
 router.post('/vnpay/create', requireAuth, ensureCustomer, createVnpayPayment);
 
 async function processPaymentSuccess(connection, payment, params) {
-  const latePayment = payment.order_status === 'expired' || payment.order_status === 'cancelled';
-  const nextOrderStatus = !latePayment
+  // Refund alert cases: money captured after the order expired/was
+  // cancelled, or an extra capture on an order already paid/refunded.
+  const requiresRefundAlert = payment.order_status === 'expired'
+    || payment.order_status === 'cancelled'
+    || payment.order_payment_status === 'paid'
+    || payment.order_payment_status === 'refunded';
+  const nextOrderStatus = !requiresRefundAlert
     && (payment.order_status === 'pending_payment' || payment.order_status === 'payment_failed')
     ? 'placed'
     : payment.order_status;
@@ -213,12 +218,13 @@ async function processPaymentSuccess(connection, payment, params) {
     [params.vnp_TransactionNo || null, JSON.stringify(params), payment.id],
   );
 
-  if (latePayment) {
-    // Money was captured after the order expired/was cancelled. Record the
-    // payment truthfully, keep the order state, and flag Admin for refund —
-    // never resurrect the order or silently drop the money.
+  if (requiresRefundAlert) {
+    // Money was captured after the order expired/was cancelled, or captured
+    // again on an already paid/refunded order. Record the payment
+    // truthfully, keep the order state (and a refunded status), and flag
+    // Admin for refund — never resurrect the order or silently drop money.
     await connection.query(
-      "UPDATE orders SET payment_status = 'paid' WHERE id = ?",
+      "UPDATE orders SET payment_status = CASE WHEN payment_status = 'refunded' THEN 'refunded' ELSE 'paid' END WHERE id = ?",
       [payment.order_id],
     );
     await connection.query(
@@ -255,7 +261,7 @@ async function processPaymentSuccess(connection, payment, params) {
         ],
       );
     }
-    return { latePayment: true };
+    return { requiresRefundAlert: true };
   }
 
   await connection.query(
@@ -301,7 +307,7 @@ async function processPaymentSuccess(connection, payment, params) {
       ],
     );
   }
-  return { latePayment: false };
+  return { requiresRefundAlert: false };
 }
 
 async function processPaymentFailure(connection, payment, params) {
@@ -385,9 +391,9 @@ async function returnHandler(req, res, next) {
       && req.query.vnp_TransactionStatus === '00';
 
     if (gatewaySuccess) {
-      let latePayment = false;
+      let requiresRefundAlert = false;
       if (payment.status !== 'succeeded') {
-        ({ latePayment } = await processPaymentSuccess(connection, payment, req.query));
+        ({ requiresRefundAlert } = await processPaymentSuccess(connection, payment, req.query));
       }
       await connection.commit();
       return res.json({
@@ -395,7 +401,7 @@ async function returnHandler(req, res, next) {
         orderCode: payment.order_code,
         paymentStatus: 'succeeded',
         reason: null,
-        ...(latePayment ? { latePayment: true, requiresRefund: true } : {}),
+        ...(requiresRefundAlert ? { latePayment: true, requiresRefund: true } : {}),
       });
     } else {
       if (payment.status !== 'failed' && payment.status !== 'succeeded') {

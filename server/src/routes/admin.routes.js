@@ -1739,17 +1739,19 @@ router.post('/orders/:id/cancel', async (req, res, next) => {
     const phase2 = await pool.getConnection();
     try {
       await phase2.beginTransaction();
+      // Lock order before the refund row, matching phase 1's order→payment→
+      // refunds order, so concurrent admin attempts cannot deadlock.
+      const [orders] = await phase2.query('SELECT * FROM orders WHERE id = ? FOR UPDATE', [orderId]);
+      const order = orders[0];
       const [refundRows] = await phase2.query(
         'SELECT * FROM payment_refunds WHERE id = ? FOR UPDATE',
         [refundId],
       );
       const refundRow = refundRows[0];
-      if (!refundRow) {
+      if (!refundRow || !order) {
         await phase2.rollback();
         return res.status(409).json({ error: 'Không tìm thấy yêu cầu hoàn tiền. Vui lòng tải lại trang.' });
       }
-      const [orders] = await phase2.query('SELECT * FROM orders WHERE id = ? FOR UPDATE', [orderId]);
-      const order = orders[0];
 
       if (refundOutcome.status === 'initiated') {
         await phase2.query(
@@ -1786,6 +1788,10 @@ router.post('/orders/:id/cancel', async (req, res, next) => {
       if (order.status === 'cancelled') {
         // Refund landed after another actor cancelled the order; record the
         // refund truthfully without duplicating cancel side-effects.
+        await phase2.query(
+          "UPDATE orders SET payment_status = 'refunded' WHERE id = ?",
+          [order.id],
+        );
         await phase2.commit();
         return res.json({
           ok: true,

@@ -158,14 +158,21 @@ export async function creditMerchantForDeliveredOrder(conn, order) {
   const balanceAfter = Number(wallet.balance) + amount;
 
   // Exactly-once is enforced by uq_wallet_tx_reference at the DB level:
-  // INSERT IGNORE claims the credit first; only the winner moves the balance.
-  const [insertResult] = await conn.query(
-    `INSERT IGNORE INTO wallet_transactions (
-      wallet_id, direction, amount, balance_after, tx_type, reference_type, reference_id, description, created_at
-    ) VALUES (?, 'credit', ?, ?, 'order_earning', 'order', ?, ?, NOW())`,
-    [wallet.id, amount, balanceAfter, order.id, `Doanh thu đơn ${order.order_code}`],
-  );
-  if (insertResult.affectedRows === 0) return;
+  // the wallet row lock already serializes credit attempts, and a duplicate
+  // claim surfaces as ER_DUP_ENTRY — the only error treated as "already
+  // credited". Any other insert error propagates so the caller's
+  // transaction fails visibly instead of silently dropping the earning.
+  try {
+    await conn.query(
+      `INSERT INTO wallet_transactions (
+        wallet_id, direction, amount, balance_after, tx_type, reference_type, reference_id, description, created_at
+      ) VALUES (?, 'credit', ?, ?, 'order_earning', 'order', ?, ?, NOW())`,
+      [wallet.id, amount, balanceAfter, order.id, `Doanh thu đơn ${order.order_code}`],
+    );
+  } catch (error) {
+    if (error?.code === 'ER_DUP_ENTRY') return;
+    throw error;
+  }
 
   await conn.query(
     'UPDATE wallets SET balance = balance + ?, total_earned = total_earned + ?, updated_at = NOW() WHERE id = ?',

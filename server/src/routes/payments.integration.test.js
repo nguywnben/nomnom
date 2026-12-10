@@ -366,6 +366,59 @@ test('late valid return on cancelled order flags refund without resurrecting it'
   assert.equal(alerts.length, 1);
 });
 
+test('extra capture on an already paid order raises the refund alert', async () => {
+  const seed = await seedPendingPayment();
+  const adminId = await seedAdminUser();
+
+  // Order was already paid through the first attempt.
+  await pool.query("UPDATE payments SET status = 'succeeded' WHERE id = ?", [seed.paymentId]);
+  await pool.query(
+    "UPDATE orders SET status = 'placed', payment_status = 'paid' WHERE id = ?",
+    [seed.orderId],
+  );
+  await pool.query(
+    "UPDATE voucher_redemptions SET status = 'redeemed', redeemed_at = NOW() WHERE order_id = ?",
+    [seed.orderId],
+  );
+
+  // A second VNPay payment for the same order captures successfully.
+  const secondTxnRef = `${seed.orderCode}-2`;
+  const [secondPayment] = await pool.query(
+    `INSERT INTO payments (order_id, method, amount, currency, gateway, gateway_reference, status, gateway_created_at)
+     VALUES (?, 'vnpay', ?, 'VND', 'vnpay', ?, 'pending', NOW())`,
+    [seed.orderId, seed.totalAmount, secondTxnRef],
+  );
+  const params = signedParams(
+    { ...seed, txnRef: secondTxnRef },
+    { vnp_ResponseCode: '00', vnp_TransactionStatus: '00' },
+  );
+  const { status, body } = await fetchJson('/api/v1/payments/vnpay/ipn', params);
+  assert.equal(status, 200);
+  assert.equal(body.RspCode, '00');
+
+  const [[payment]] = await pool.query('SELECT status FROM payments WHERE id = ?', [secondPayment.insertId]);
+  assert.equal(payment.status, 'succeeded');
+
+  const [[order]] = await pool.query(
+    'SELECT status, payment_status FROM orders WHERE id = ?',
+    [seed.orderId],
+  );
+  assert.equal(order.status, 'placed');
+  assert.equal(order.payment_status, 'paid');
+
+  const [alerts] = await pool.query(
+    "SELECT id FROM notifications WHERE user_id = ? AND type = 'late_payment_requires_refund'",
+    [adminId],
+  );
+  assert.equal(alerts.length, 1);
+
+  const [merchantAlerts] = await pool.query(
+    "SELECT id FROM notifications WHERE user_id = ? AND type = 'order_placed' AND body LIKE ?",
+    [seed.merchantId, `%${seed.orderCode}%`],
+  );
+  assert.equal(merchantAlerts.length, 0);
+});
+
 test('invalid-signature return for an unknown transaction rejects with 400, not a DB lookup 404', async () => {
   const params = {
     vnp_TmnCode: TMN_CODE,
