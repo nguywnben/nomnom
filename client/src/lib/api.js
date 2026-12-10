@@ -142,6 +142,7 @@ export async function apiFetch(path, options = {}, { retry = true } = {}) {
     const body = await res.json().catch(() => ({}));
     const err = new Error(body.error ?? body.message ?? `API ${res.status}`);
     err.status = res.status;
+    err.code = body.code;
     err.errors = body.errors;
     err.details = body.details;
     throw err;
@@ -445,6 +446,23 @@ export function fetchAdminOrderDetail(orderId) {
 
 export function cancelAdminOrder(orderId, reason) {
   return apiPost(`/api/v1/admin/orders/${encodeURIComponent(orderId)}/cancel`, { reason });
+}
+
+export function fetchAdminRefunds({ status = 'initiated', page = 1, limit = 20 } = {}) {
+  const params = new URLSearchParams({ status, page: String(page), limit: String(limit) });
+  return apiGet(`/api/v1/admin/refunds?${params.toString()}`);
+}
+
+export function reconcileAdminRefund(refundId) {
+  return apiPost(`/api/v1/admin/refunds/${encodeURIComponent(refundId)}/reconcile`, {});
+}
+
+export function resolveAdminRefund(refundId, { resolution, reason, gatewayTxnId }) {
+  return apiPost(`/api/v1/admin/refunds/${encodeURIComponent(refundId)}/resolve`, {
+    resolution,
+    reason,
+    gatewayTxnId: gatewayTxnId || undefined,
+  });
 }
 
 export function updateAdminOrderShippingStatus(orderId, action) {

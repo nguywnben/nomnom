@@ -13,7 +13,15 @@ import { formatVnd } from '../../lib/formatVnd.js';
 import { downloadCsv } from '../../lib/csv.js';
 import { shouldShowInitialLoader } from '../../lib/contentTabs.js';
 import { useApp } from '../../context/AppContext.jsx';
-import { fetchAdminOrderDetail, fetchAdminOrders, cancelAdminOrder, updateAdminOrderShippingStatus } from '../../lib/api.js';
+import {
+  fetchAdminOrderDetail,
+  fetchAdminOrders,
+  cancelAdminOrder,
+  updateAdminOrderShippingStatus,
+  fetchAdminRefunds,
+  reconcileAdminRefund,
+  resolveAdminRefund,
+} from '../../lib/api.js';
 
 const now = new Date();
 const todayStr = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
@@ -63,7 +71,7 @@ const PAYMENT_TRANSACTION_STATUS = {
 };
 
 const REFUND_STATUS = {
-  initiated: 'Đang xử lý',
+  initiated: 'Chờ đối soát',
   succeeded: 'Hoàn tiền thành công',
   failed: 'Hoàn tiền thất bại',
 };
@@ -115,6 +123,39 @@ export default function AdminOrders() {
   const [cancelReason, setCancelReason] = useState('');
   const [cancelError, setCancelError] = useState('');
   const [cancelling, setCancelling] = useState(false);
+
+  // Refund reconciliation (Slice 6): pending QueryDR queue + manual resolve
+  const [pendingRefunds, setPendingRefunds] = useState([]);
+  const [pendingTotal, setPendingTotal] = useState(0);
+  const [pendingLoading, setPendingLoading] = useState(false);
+  const [reconcilingId, setReconcilingId] = useState(null);
+  const [resolveTarget, setResolveTarget] = useState(null);
+  const [resolveOutcome, setResolveOutcome] = useState('succeeded');
+  const [resolveReason, setResolveReason] = useState('');
+  const [resolveGatewayTxnId, setResolveGatewayTxnId] = useState('');
+  const [resolveError, setResolveError] = useState('');
+  const [resolving, setResolving] = useState(false);
+
+  const loadPendingRefunds = useCallback(async () => {
+    setPendingLoading(true);
+    try {
+      const data = await fetchAdminRefunds({ status: 'initiated', limit: 20 });
+      setPendingRefunds(data.items || []);
+      setPendingTotal(data.pagination?.total ?? (data.items || []).length);
+    } catch (err) {
+      pushToast({
+        kind: 'error',
+        title: 'Lỗi tải hàng chờ đối soát',
+        message: err.message || 'Không thể kết nối tới server.',
+      });
+    } finally {
+      setPendingLoading(false);
+    }
+  }, [pushToast]);
+
+  useEffect(() => {
+    loadPendingRefunds();
+  }, [loadPendingRefunds]);
 
   // Debounce search text
   useEffect(() => {
@@ -197,7 +238,18 @@ export default function AdminOrders() {
 
     setCancelling(true);
     try {
-      await cancelAdminOrder(cancelTarget.id, cancelReason.trim());
+      const result = await cancelAdminOrder(cancelTarget.id, cancelReason.trim());
+      if (result?.code === 'REFUND_RECONCILIATION_REQUIRED') {
+        pushToast({
+          kind: 'warning',
+          title: 'Kết quả hoàn tiền chưa chắc chắn',
+          message: `Đơn ${cancelTarget.code} chưa bị hủy và đang chờ đối soát VNPay (QueryDR) trong hàng chờ bên dưới.`,
+        });
+        setCancelTarget(null);
+        loadOrders();
+        loadPendingRefunds();
+        return;
+      }
       pushToast({
         kind: 'success',
         title: 'Hủy đơn hàng thành công',
@@ -205,10 +257,106 @@ export default function AdminOrders() {
       });
       setCancelTarget(null);
       loadOrders();
+      loadPendingRefunds();
     } catch (err) {
       setCancelError(err.message || 'Hủy đơn hàng thất bại.');
     } finally {
       setCancelling(false);
+    }
+  };
+
+  const refreshAfterRefundAction = (orderId) => {
+    loadPendingRefunds();
+    loadOrders();
+    if (orderId && selectedOrder?.id === orderId) {
+      handleOpenDetail({ id: orderId });
+    }
+  };
+
+  const handleReconcileRefund = async (refund) => {
+    setReconcilingId(refund.id);
+    try {
+      const data = await reconcileAdminRefund(refund.id);
+      if (data?.code === 'REFUND_RECONCILIATION_REQUIRED') {
+        pushToast({
+          kind: 'warning',
+          title: 'Vẫn chờ đối soát',
+          message: data.reason || 'VNPay chưa xác nhận kết quả. Hệ thống sẽ thử lại theo lịch giãn cách.',
+        });
+      } else if (data?.outcome === 'succeeded') {
+        pushToast({
+          kind: 'success',
+          title: 'Đối soát QueryDR thành công',
+          message: 'VNPay xác nhận đã hoàn tiền. Đơn hàng đã được hủy và voucher đã được giải phóng.',
+        });
+      } else if (data?.outcome === 'failed') {
+        pushToast({
+          kind: 'warning',
+          title: 'VNPay xác nhận chưa hoàn tiền',
+          message: data.reason || 'Khoản hoàn tiền đã được đánh dấu thất bại và có thể thử lại.',
+        });
+      } else if (data?.outcome === 'already_terminal') {
+        pushToast({
+          kind: 'info',
+          title: 'Khoản hoàn tiền đã có kết quả cuối',
+          message: 'Không cần đối soát lại; trạng thái không thay đổi.',
+        });
+      }
+      refreshAfterRefundAction(refund.orderId ?? refund.order_id);
+    } catch (err) {
+      pushToast({
+        kind: err.status === 409 || err.status === 429 ? 'warning' : 'error',
+        title: 'Đối soát thất bại',
+        message: err.message || 'Không thể đối soát với VNPay.',
+      });
+    } finally {
+      setReconcilingId(null);
+    }
+  };
+
+  const handleOpenResolve = (refund) => {
+    setResolveTarget({
+      id: refund.id,
+      orderId: refund.orderId ?? refund.order_id ?? null,
+      orderCode: refund.orderCode ?? refund.order_code ?? '',
+    });
+    setResolveOutcome('succeeded');
+    setResolveReason('');
+    setResolveGatewayTxnId('');
+    setResolveError('');
+  };
+
+  const handleConfirmResolve = async () => {
+    const cleanReason = resolveReason.trim();
+    if (cleanReason.length < 10) {
+      setResolveError('Lý do xử lý thủ công phải có ít nhất 10 ký tự.');
+      return;
+    }
+    if (resolveOutcome === 'succeeded' && !resolveGatewayTxnId.trim()) {
+      setResolveError('Mã giao dịch hoàn tiền là bắt buộc khi xác nhận đã hoàn tiền.');
+      return;
+    }
+    setResolving(true);
+    try {
+      const targetOrderId = resolveTarget.orderId;
+      await resolveAdminRefund(resolveTarget.id, {
+        resolution: resolveOutcome,
+        reason: cleanReason,
+        gatewayTxnId: resolveGatewayTxnId.trim() || undefined,
+      });
+      pushToast({
+        kind: 'success',
+        title: 'Đã xử lý thủ công khoản hoàn tiền',
+        message: resolveOutcome === 'succeeded'
+          ? 'Đã ghi nhận hoàn tiền thành công và hủy đơn hàng.'
+          : 'Đã ghi nhận chưa hoàn tiền; đơn hàng giữ nguyên để thử lại.',
+      });
+      setResolveTarget(null);
+      refreshAfterRefundAction(targetOrderId);
+    } catch (err) {
+      setResolveError(err.message || 'Xử lý thủ công thất bại.');
+    } finally {
+      setResolving(false);
     }
   };
 
@@ -429,6 +577,76 @@ export default function AdminOrders() {
         </div>
       </div>
 
+      {/* Hàng chờ đối soát hoàn tiền VNPay (QueryDR) */}
+      <Card padded={false} className="overflow-hidden">
+        <div className="flex items-center justify-between border-b border-hairline px-base py-sm">
+          <div className="flex items-center gap-sm">
+            <span className="text-title-sm font-semibold text-ink">Hoàn tiền chờ đối soát</span>
+            <Badge tone="warning">{pendingTotal} đang chờ</Badge>
+          </div>
+          <Button variant="secondary" size="sm" onClick={loadPendingRefunds} loading={pendingLoading}>
+            Làm mới
+          </Button>
+        </div>
+        {pendingRefunds.length === 0 ? (
+          <p className="px-base py-sm text-body-sm text-body">
+            Không có khoản hoàn tiền nào đang chờ đối soát QueryDR.
+          </p>
+        ) : (
+          <ul className="divide-y divide-hairline">
+            {pendingRefunds.map((refund) => (
+              <li key={refund.id} className="flex flex-wrap items-center justify-between gap-sm px-base py-sm">
+                <div className="min-w-0">
+                  <div className="flex flex-wrap items-center gap-xs">
+                    <span className="nums text-body-sm font-semibold text-ink">{refund.orderCode}</span>
+                    <Badge tone="warning">Chờ đối soát</Badge>
+                    {refund.escalated && <Badge tone="error">Cần xử lý thủ công</Badge>}
+                  </div>
+                  <div className="mt-1 text-caption text-body">
+                    {formatVnd(Number(refund.amount))} · Tạo lúc {new Date(refund.createdAt).toLocaleString('vi-VN')}
+                    {refund.reconcileAttempts > 0 && ` · Đã đối soát ${refund.reconcileAttempts} lần`}
+                    {refund.nextReconcileAt && ` · Lần sau ${new Date(refund.nextReconcileAt).toLocaleString('vi-VN')}`}
+                  </div>
+                  {refund.failureReason && (
+                    <div className="mt-1 text-caption text-error">{refund.failureReason}</div>
+                  )}
+                  {Array.isArray(refund.auditLogs) && refund.auditLogs.length > 0 && (
+                    <div className="mt-1 text-caption text-body">
+                      Nhật ký gần nhất: {refund.auditLogs[0].action} lúc {new Date(refund.auditLogs[0].createdAt).toLocaleString('vi-VN')}
+                      {refund.auditLogs[0].metadata?.lyDo ? ` — ${refund.auditLogs[0].metadata.lyDo}` : ''}
+                    </div>
+                  )}
+                </div>
+                <div className="flex items-center gap-xs">
+                  <Button
+                    variant="secondary"
+                    size="sm"
+                    onClick={() => handleReconcileRefund(refund)}
+                    loading={reconcilingId === refund.id}
+                    disabled={reconcilingId === refund.id}
+                  >
+                    Đối soát VNPay
+                  </Button>
+                  <Button
+                    variant="secondary"
+                    size="sm"
+                    onClick={() => handleOpenResolve(refund)}
+                    disabled={reconcilingId === refund.id}
+                  >
+                    Xử lý thủ công
+                  </Button>
+                </div>
+              </li>
+            ))}
+          </ul>
+        )}
+              {pendingTotal > pendingRefunds.length && (
+          <p className="border-t border-hairline px-base py-sm text-caption text-body">
+            Chỉ hiển thị {pendingRefunds.length} khoản gần nhất trong tổng số {pendingTotal} khoản chờ đối soát.
+          </p>
+        )}
+      </Card>
+
       {shouldShowInitialLoader(loading, orders) ? (
         <TableSkeleton rows={6} cols={6} />
       ) : orders.length === 0 ? (
@@ -588,6 +806,55 @@ export default function AdminOrders() {
         </div>
       </Modal>
 
+      {/* Modal Xử lý thủ công hoàn tiền */}
+      <Modal
+        open={!!resolveTarget}
+        onClose={() => setResolveTarget(null)}
+        title={`Xử lý thủ công hoàn tiền ${resolveTarget?.orderCode || ''}`}
+        size="sm"
+        footer={
+          <>
+            <Button variant="secondary" onClick={() => setResolveTarget(null)} disabled={resolving}>
+              Bỏ qua
+            </Button>
+            <Button onClick={handleConfirmResolve} disabled={resolving}>
+              {resolving ? 'Đang xử lý...' : 'Xác nhận xử lý'}
+            </Button>
+          </>
+        }
+      >
+        <div className="space-y-base">
+          <p className="text-body-sm text-error font-medium">
+            Hành động này không thể hoàn tác và sẽ được ghi vào nhật ký kiểm toán.
+            Chỉ chọn "Đã hoàn tiền" khi bạn đã xác minh trên cổng VNPay rằng khoản hoàn tiền này đã hoàn tất.
+          </p>
+          <Select
+            aria-label="Kết quả xử lý thủ công"
+            value={resolveOutcome}
+            onChange={(e) => setResolveOutcome(e.target.value)}
+            options={[
+              { value: 'succeeded', label: 'Đã hoàn tiền thành công' },
+              { value: 'failed', label: 'Chưa hoàn tiền (thất bại)' },
+            ]}
+          />
+          <Input
+            value={resolveGatewayTxnId}
+            onChange={(e) => setResolveGatewayTxnId(e.target.value)}
+            hint="Mã giao dịch hoàn tiền VNPay (bắt buộc khi đã hoàn tiền)"
+            placeholder="Nhập mã giao dịch VNPay..."
+            required={resolveOutcome === 'succeeded'}
+          />
+          <Input
+            value={resolveReason}
+            onChange={(e) => setResolveReason(e.target.value)}
+            hint="Lý do xử lý (bắt buộc, tối thiểu 10 ký tự)"
+            error={resolveError}
+            placeholder="Nhập lý do xử lý thủ công..."
+            required
+          />
+        </div>
+      </Modal>
+
       {/* Modal Chi tiết đơn hàng */}
       <Modal
         open={!!selectedOrder}
@@ -710,6 +977,33 @@ export default function AdminOrders() {
                       <div>
                         <div className="text-ink">{REFUND_STATUS[refund.status] || 'Không xác định'}</div>
                         <div className="mt-1 text-caption text-body">{refund.gateway_txn_id ? `Mã giao dịch: ${refund.gateway_txn_id}` : refund.failure_reason || 'Đang chờ cổng thanh toán phản hồi'}</div>
+                        {refund.status === 'initiated' && (
+                          <div className="mt-1 text-caption text-body">
+                            Đã đối soát {Number(refund.reconcile_attempts || 0)} lần
+                            {refund.next_reconcile_at ? ` · Lần sau ${new Date(refund.next_reconcile_at).toLocaleString('vi-VN')}` : ''}
+                          </div>
+                        )}
+                        {refund.status === 'initiated' && (
+                          <div className="mt-2 flex flex-wrap gap-xs">
+                            <Button
+                              variant="secondary"
+                              size="sm"
+                              onClick={() => handleReconcileRefund({ ...refund, orderId: refund.order_id })}
+                              loading={reconcilingId === refund.id}
+                              disabled={reconcilingId === refund.id}
+                            >
+                              Đối soát VNPay
+                            </Button>
+                            <Button
+                              variant="secondary"
+                              size="sm"
+                              onClick={() => handleOpenResolve({ ...refund, orderCode: selectedOrder.order_code })}
+                              disabled={reconcilingId === refund.id}
+                            >
+                              Xử lý thủ công
+                            </Button>
+                          </div>
+                        )}
                       </div>
                       <div className="nums text-ink">{formatVnd(Number(refund.amount))}</div>
                     </div>

@@ -6,7 +6,7 @@ SET FOREIGN_KEY_CHECKS = 0;
 DROP TABLE IF EXISTS `audit_logs`;
 CREATE TABLE `audit_logs` (
   `id` bigint unsigned NOT NULL AUTO_INCREMENT,
-  `admin_id` bigint unsigned NOT NULL,
+  `admin_id` bigint unsigned DEFAULT NULL,
   `action` varchar(100) CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci NOT NULL,
   `target_type` varchar(50) CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci NOT NULL,
   `target_id` varchar(100) CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci DEFAULT NULL,
@@ -696,12 +696,20 @@ CREATE TABLE `payment_refunds` (
   `gateway_txn_id` varchar(120) CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci DEFAULT NULL,
   `failure_reason` varchar(500) CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci DEFAULT NULL,
   `raw_response` json DEFAULT NULL,
+  `reconcile_attempts` int unsigned NOT NULL DEFAULT '0',
+  `last_reconciled_at` datetime DEFAULT NULL,
+  `next_reconcile_at` datetime DEFAULT NULL,
+  `reconciled_by_admin_id` bigint unsigned DEFAULT NULL,
+  `reconcile_note` varchar(500) CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci DEFAULT NULL,
   `created_at` datetime NOT NULL DEFAULT CURRENT_TIMESTAMP,
   `completed_at` datetime DEFAULT NULL,
   PRIMARY KEY (`id`),
   UNIQUE KEY `uq_payment_refunds_request` (`request_id`),
   KEY `idx_payment_refunds_payment` (`payment_id`,`status`),
   KEY `idx_payment_refunds_order` (`order_id`,`status`),
+  KEY `idx_payment_refunds_reconcile` (`status`,`next_reconcile_at`),
+  KEY `fk_payment_refunds_reconciled_by` (`reconciled_by_admin_id`),
+  CONSTRAINT `fk_payment_refunds_reconciled_by` FOREIGN KEY (`reconciled_by_admin_id`) REFERENCES `users` (`id`) ON DELETE SET NULL,
   CONSTRAINT `fk_payment_refunds_order` FOREIGN KEY (`order_id`) REFERENCES `orders` (`id`) ON DELETE RESTRICT,
   CONSTRAINT `fk_payment_refunds_payment` FOREIGN KEY (`payment_id`) REFERENCES `payments` (`id`) ON DELETE RESTRICT
 ) ENGINE=InnoDB AUTO_INCREMENT=2 DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;

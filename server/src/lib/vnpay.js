@@ -1,7 +1,7 @@
 import crypto from 'node:crypto';
 
 const PAYMENT_VERSION = '2.1.0';
-const REFUND_RESPONSE_FIELDS = [
+export const REFUND_RESPONSE_FIELDS = [
   'vnp_ResponseId',
   'vnp_Command',
   'vnp_ResponseCode',
@@ -156,4 +156,53 @@ export function buildRefundPayload({
 export function verifyRefundResponse(response, secret) {
   if (!secret || !response?.vnp_SecureHash) return false;
   return safeEqual(signPipeFields(response, REFUND_RESPONSE_FIELDS, secret), response.vnp_SecureHash);
+}
+
+// VNPay QueryDR (transaction inquiry) — Slice 6 (PAND-17). Posted to the same
+// merchant-webapi transaction endpoint as `refund`; `vnp_Command: 'querydr'`
+// selects the inquiry. The request checksum is the pipe-delimited HMAC-SHA512
+// over the nine vnp_ fields below; the response reuses the refund-response
+// field list with `vnp_Command: 'querydr'`.
+export const QUERYDR_REQUEST_SIGN_FIELDS = [
+  'vnp_RequestId',
+  'vnp_Version',
+  'vnp_Command',
+  'vnp_TmnCode',
+  'vnp_TxnRef',
+  'vnp_TransactionDate',
+  'vnp_CreateDate',
+  'vnp_IpAddr',
+  'vnp_OrderInfo',
+];
+
+export const QUERYDR_RESPONSE_FIELDS = [...REFUND_RESPONSE_FIELDS];
+
+export function buildQueryDrPayload({
+  secret,
+  tmnCode,
+  requestId,
+  txnRef,
+  transactionDate,
+  ipAddress,
+  orderInfo,
+  now = new Date(),
+}) {
+  const payload = {
+    vnp_RequestId: requestId,
+    vnp_Version: PAYMENT_VERSION,
+    vnp_Command: 'querydr',
+    vnp_TmnCode: tmnCode,
+    vnp_TxnRef: txnRef,
+    vnp_TransactionDate: transactionDate,
+    vnp_CreateDate: formatVnpayDate(now),
+    vnp_IpAddr: ipAddress,
+    vnp_OrderInfo: orderInfo || 'Truy van giao dich ' + txnRef,
+  };
+  payload.vnp_SecureHash = signPipeFields(payload, QUERYDR_REQUEST_SIGN_FIELDS, secret);
+  return payload;
+}
+
+export function verifyQueryDrResponse(response, secret) {
+  if (!secret || !response?.vnp_SecureHash) return false;
+  return safeEqual(signPipeFields(response, QUERYDR_RESPONSE_FIELDS, secret), response.vnp_SecureHash);
 }

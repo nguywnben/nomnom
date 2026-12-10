@@ -5,6 +5,15 @@ import { requireAuth } from '../middleware/auth.js';
 import { sendAdminResetPasswordEmail, sendAccountSuspensionEmail } from '../lib/mail.js';
 import { buildRefundPayload, formatVnpayDate, verifyRefundResponse } from '../lib/vnpay.js';
 import { classifyRefundGatewayResult, classifyRefundTransportError } from '../lib/refundState.js';
+import {
+  applyAdminCancelCore,
+  applyRefundedOrderOutcome,
+  manualResolveRefund,
+  MAX_REFUND_RECONCILE_ATTEMPTS,
+  reconcileInitiatedRefund,
+  resolveRefundGatewayConfig,
+  validateManualResolution,
+} from '../lib/refundReconciliation.js';
 import { logAudit } from '../lib/audit.js';
 import { hasValidCoordinates } from '../lib/geo.js';
 import { serializeAddressChangeRequest } from '../lib/restaurantAddressChanges.js';
@@ -1519,56 +1528,10 @@ router.post('/orders/:id/cancel', async (req, res, next) => {
   const NOT_CANCELLABLE_MSG = 'Chỉ có thể hủy đơn đang chờ quán xử lý hoặc đang chuẩn bị.';
 
   async function applyAdminCancel(connection, order, paymentStatus) {
-    await connection.query(
-      "UPDATE orders SET status = 'cancelled', cancelled_by_role = 'admin', cancel_reason = ?, cancelled_at = NOW(), payment_status = ? WHERE id = ?",
-      [reason, paymentStatus, order.id],
-    );
-    await connection.query(
-      "UPDATE payments SET status = 'cancelled', failure_reason = 'Order cancelled by admin' WHERE order_id = ? AND status IN ('initiated', 'pending')",
-      [order.id],
-    );
-    await connection.query(
-      "UPDATE voucher_redemptions SET status = 'released', released_at = NOW() WHERE order_id = ? AND status IN ('reserved', 'redeemed')",
-      [order.id],
-    );
-    await connection.query(
-      "INSERT INTO order_status_logs (order_id, from_status, to_status, changed_by_role, changed_by_user_id, note) VALUES (?, ?, 'cancelled', 'admin', ?, ?)",
-      [order.id, order.status, req.auth.userId, reason],
-    );
-    await connection.query(
-      "INSERT INTO notifications (user_id, type, title, body, link_url) VALUES (?, 'order_cancelled', ?, ?, '/app/orders')",
-      [
-        order.customer_id,
-        `Đơn hàng ${order.order_code} đã bị hủy`,
-        `Đơn hàng ${order.order_code} đã bị quản trị viên hủy. Lý do: ${reason}`,
-      ],
-    );
-    const [restaurantRows] = await connection.query(
-      'SELECT owner_user_id, name FROM restaurants WHERE id = ? LIMIT 1',
-      [order.restaurant_id],
-    );
-    if (restaurantRows[0]?.owner_user_id) {
-      await connection.query(
-        "INSERT INTO notifications (user_id, type, title, body, link_url) VALUES (?, 'order_cancelled', ?, ?, '/merchant/orders')",
-        [
-          restaurantRows[0].owner_user_id,
-          `Đơn hàng ${order.order_code} đã bị hủy`,
-          `Đơn hàng ${order.order_code} đã bị quản trị viên hủy. Lý do: ${reason}`,
-        ],
-      );
-    }
-    await logAudit(connection, {
-      adminId: req.auth.userId,
-      action: 'huy_don_hang',
-      targetType: 'order',
-      targetId: order.id,
-      metadata: {
-        maDonHang: order.order_code,
-        lyDo: reason,
-        khachHangId: order.customer_id,
-        nhaHangId: order.restaurant_id,
-        tongTien: Number(order.total_amount),
-      },
+    await applyAdminCancelCore(connection, order, {
+      paymentStatus,
+      actorId: req.auth.userId,
+      cancelReason: reason,
     });
   }
 
@@ -1751,10 +1714,32 @@ router.post('/orders/:id/cancel', async (req, res, next) => {
         await phase2.rollback();
         return res.status(409).json({ error: 'Không tìm thấy yêu cầu hoàn tiền. Vui lòng tải lại trang.' });
       }
+      if (refundRow.status !== 'initiated') {
+        // A concurrent finalizer (QueryDR button, manual resolve, sweeper)
+        // already settled this refund while the initiation HTTP call was in
+        // flight. Never overwrite its row or re-apply side effects: report
+        // the terminal state that actually happened.
+        await phase2.rollback();
+        if (refundRow.status === 'succeeded') {
+          return res.json({
+            ok: true,
+            order,
+            refund: { status: 'succeeded', transactionNo: refundRow.gateway_txn_id || null },
+          });
+        }
+        return res.status(502).json({
+          error: 'Cổng thanh toán từ chối hoàn tiền. Đơn hàng chưa bị hủy.',
+          code: 'REFUND_REJECTED',
+          reason: refundRow.failure_reason || 'Yêu cầu hoàn tiền đã được đánh dấu thất bại trong lúc xử lý.',
+        });
+      }
 
       if (refundOutcome.status === 'initiated') {
         await phase2.query(
-          'UPDATE payment_refunds SET failure_reason = ?, raw_response = ? WHERE id = ?',
+          `UPDATE payment_refunds
+           SET failure_reason = ?, raw_response = ?, reconcile_attempts = reconcile_attempts + 1,
+               last_reconciled_at = NOW(), next_reconcile_at = DATE_ADD(NOW(), INTERVAL 2 MINUTE)
+           WHERE id = ?`,
           [refundOutcome.reason.slice(0, 500), JSON.stringify(refundResponse), refundId],
         );
         await phase2.commit();
@@ -1784,24 +1769,15 @@ router.post('/orders/:id/cancel', async (req, res, next) => {
         [refundOutcome.transactionNo, JSON.stringify(refundResponse), refundId],
       );
 
-      if (order.status === 'cancelled') {
-        // Refund landed after another actor cancelled the order; record the
-        // refund truthfully without duplicating cancel side-effects.
-        await phase2.query(
-          "UPDATE orders SET payment_status = 'refunded' WHERE id = ?",
-          [order.id],
-        );
-        await logAudit(phase2, {
-          adminId: req.auth.userId,
-          action: 'hoan_tien_khi_don_da_xu_ly',
-          targetType: 'order',
-          targetId: order.id,
-          metadata: {
-            maDonHang: order.order_code,
-            trangThaiDon: order.status,
-            maGiaoDichHoanTien: refundOutcome.transactionNo,
-          },
-        });
+      const refundedOutcome = await applyRefundedOrderOutcome(phase2, order, {
+        actorId: req.auth.userId,
+        cancelReason: reason,
+        transactionNo: refundOutcome.transactionNo,
+        source: 'refund',
+      });
+      if (refundedOutcome === 'already_cancelled') {
+        // Refund landed after another actor cancelled the order; recorded
+        // truthfully by the helper without duplicating cancel side-effects.
         await phase2.commit();
         return res.json({
           ok: true,
@@ -1809,22 +1785,7 @@ router.post('/orders/:id/cancel', async (req, res, next) => {
           refund: { status: 'succeeded', transactionNo: refundResponse.vnp_TransactionNo || null },
         });
       }
-      if (!CANCELLABLE.includes(order.status)) {
-        await phase2.query(
-          "UPDATE orders SET payment_status = 'refunded' WHERE id = ?",
-          [order.id],
-        );
-        await logAudit(phase2, {
-          adminId: req.auth.userId,
-          action: 'hoan_tien_khi_don_da_xu_ly',
-          targetType: 'order',
-          targetId: order.id,
-          metadata: {
-            maDonHang: order.order_code,
-            trangThaiDon: order.status,
-            maGiaoDichHoanTien: refundOutcome.transactionNo,
-          },
-        });
+      if (refundedOutcome === 'not_cancellable') {
         await phase2.commit();
         return res.status(409).json({
           error: 'Hoàn tiền đã thành công nhưng đơn hàng không còn hủy được. Vui lòng kiểm tra lại đơn hàng.',
@@ -1832,8 +1793,6 @@ router.post('/orders/:id/cancel', async (req, res, next) => {
           refund: { status: 'succeeded', transactionNo: refundResponse.vnp_TransactionNo || null },
         });
       }
-
-      await applyAdminCancel(phase2, order, 'refunded');
       await phase2.commit();
     } catch (error) {
       await phase2.rollback();
@@ -1847,6 +1806,221 @@ router.post('/orders/:id/cancel', async (req, res, next) => {
       ok: true,
       order: updatedOrders[0],
       refund: { status: 'succeeded', transactionNo: refundResponse.vnp_TransactionNo || null },
+    });
+  } catch (error) {
+    return next(error);
+  }
+});
+
+// --- DOI SOAT HOAN TIEN VNPAY (Slice 6, PAND-17) ---
+
+function serializeAdminRefund(row) {
+  const attempts = Number(row.reconcile_attempts || 0);
+  return {
+    id: row.id,
+    paymentId: row.payment_id,
+    orderId: row.order_id,
+    orderCode: row.order_code,
+    orderStatus: row.order_status,
+    paymentStatus: row.payment_status,
+    gatewayReference: row.gateway_reference ?? null,
+    requestId: row.request_id,
+    amount: Number(row.amount),
+    status: row.status,
+    gatewayTxnId: row.gateway_txn_id ?? null,
+    failureReason: row.failure_reason ?? null,
+    reconcileAttempts: attempts,
+    escalated: row.status === 'initiated' && attempts >= MAX_REFUND_RECONCILE_ATTEMPTS,
+    lastReconciledAt: row.last_reconciled_at ?? null,
+    nextReconcileAt: row.next_reconcile_at ?? null,
+    reconciledByAdminId: row.reconciled_by_admin_id ?? null,
+    reconcileNote: row.reconcile_note ?? null,
+    createdAt: row.created_at,
+    completedAt: row.completed_at ?? null,
+    auditLogs: [],
+  };
+}
+
+function parseRefundId(req, res) {
+  const refundId = Number(req.params.id);
+  if (!Number.isInteger(refundId) || refundId <= 0) {
+    res.status(400).json({ error: 'ID hoàn tiền không hợp lệ.' });
+    return null;
+  }
+  return refundId;
+}
+
+router.get('/refunds', async (req, res, next) => {
+  try {
+    const statusParam = String(req.query.status ?? 'initiated').trim();
+    if (!['initiated', 'succeeded', 'failed', 'all'].includes(statusParam)) {
+      return res.status(400).json({ error: 'Trạng thái hoàn tiền không hợp lệ.' });
+    }
+    const page = Math.max(1, parseInt(req.query.page, 10) || 1);
+    const limit = Math.min(100, Math.max(1, parseInt(req.query.limit, 10) || 20));
+    const offset = (page - 1) * limit;
+    const whereSql = statusParam === 'all' ? '1 = 1' : 'pr.status = ?';
+    const params = statusParam === 'all' ? [] : [statusParam];
+
+    const [[countRow]] = await pool.query(
+      `SELECT COUNT(*) AS total FROM payment_refunds pr WHERE ${whereSql}`,
+      params,
+    );
+    const [rows] = await pool.query(
+      `SELECT pr.id, pr.payment_id, pr.order_id, pr.request_id, pr.amount, pr.status, pr.gateway_txn_id,
+              pr.failure_reason, pr.reconcile_attempts, pr.last_reconciled_at, pr.next_reconcile_at,
+              pr.reconciled_by_admin_id, pr.reconcile_note, pr.created_at, pr.completed_at,
+              o.order_code, o.status AS order_status, o.payment_status, p.gateway_reference
+       FROM payment_refunds pr
+       JOIN orders o ON o.id = pr.order_id
+       LEFT JOIN payments p ON p.id = pr.payment_id
+       WHERE ${whereSql}
+       ORDER BY pr.created_at DESC, pr.id DESC
+       LIMIT ? OFFSET ?`,
+      [...params, limit, offset],
+    );
+
+    const items = rows.map(serializeAdminRefund);
+    if (items.length) {
+      const ids = items.map((item) => item.id);
+      const [auditRows] = await pool.query(
+        `SELECT id, admin_id, action, target_id, metadata, created_at FROM audit_logs
+         WHERE target_type = 'payment_refund' AND target_id IN (${ids.map(() => '?').join(', ')})
+         ORDER BY id DESC`,
+        ids,
+      );
+      const byRefund = new Map();
+      for (const auditRow of auditRows) {
+        const list = byRefund.get(String(auditRow.target_id)) ?? [];
+        if (list.length < 10) {
+          let metadata = auditRow.metadata ?? null;
+          if (typeof metadata === 'string') {
+            try { metadata = JSON.parse(metadata); } catch { metadata = null; }
+          }
+          list.push({
+            id: auditRow.id,
+            adminId: auditRow.admin_id,
+            action: auditRow.action,
+            metadata,
+            createdAt: auditRow.created_at,
+          });
+        }
+        byRefund.set(String(auditRow.target_id), list);
+      }
+      for (const item of items) {
+        item.auditLogs = byRefund.get(String(item.id)) ?? [];
+      }
+    }
+
+    return res.json({
+      items,
+      pagination: { page, limit, total: Number(countRow?.total ?? 0) },
+    });
+  } catch (error) {
+    return next(error);
+  }
+});
+
+router.post('/refunds/:id/reconcile', async (req, res, next) => {
+  try {
+    const refundId = parseRefundId(req, res);
+    if (refundId === null) return;
+    const { missing, ready } = resolveRefundGatewayConfig();
+    if (!ready) {
+      return res.status(503).json({
+        error: 'Hệ thống chưa cấu hình cổng VNPay để đối soát.',
+        code: 'VNPAY_NOT_CONFIGURED',
+        missing,
+      });
+    }
+    const result = await reconcileInitiatedRefund(refundId, {
+      actorId: req.auth.userId,
+      ipAddress: String(req.ip || req.socket?.remoteAddress || '127.0.0.1'),
+    });
+    if (result.outcome === 'not_found') {
+      return res.status(404).json({ error: 'Không tìm thấy yêu cầu hoàn tiền.' });
+    }
+    if (result.outcome === 'not_configured') {
+      return res.status(503).json({
+        error: 'Hệ thống chưa cấu hình cổng VNPay để đối soát.',
+        code: 'VNPAY_NOT_CONFIGURED',
+        missing: result.missing,
+      });
+    }
+    if (result.outcome === 'still_pending') {
+      return res.status(202).json({
+        error: result.reason,
+        code: 'REFUND_RECONCILIATION_REQUIRED',
+        refund: result.refund,
+        reason: result.reason,
+      });
+    }
+    if (result.outcome === 'escalated') {
+      return res.status(409).json({
+        error: 'Khoản hoàn tiền đã đạt số lần đối soát tối đa và cần quản trị viên xử lý thủ công.',
+        code: 'REFUND_RECONCILIATION_ESCALATED',
+        refund: result.refund,
+      });
+    }
+    if (result.outcome === 'throttled') {
+      return res.status(429).json({
+        error: `Vui lòng chờ ${result.retryAfterSeconds} giây trước khi đối soát lại khoản hoàn tiền này.`,
+        code: 'REFUND_RECONCILE_THROTTLED',
+        retryAfterSeconds: result.retryAfterSeconds,
+        refund: result.refund,
+      });
+    }
+    return res.json({
+      ok: true,
+      outcome: result.outcome,
+      orderOutcome: result.orderOutcome ?? null,
+      refund: result.refund,
+      ...(result.reason ? { reason: result.reason } : {}),
+    });
+  } catch (error) {
+    return next(error);
+  }
+});
+
+router.post('/refunds/:id/resolve', async (req, res, next) => {
+  try {
+    const refundId = parseRefundId(req, res);
+    if (refundId === null) return;
+    const validation = validateManualResolution({
+      resolution: req.body?.resolution,
+      reason: req.body?.reason,
+      gatewayTxnId: req.body?.gatewayTxnId ?? req.body?.gatewayTransactionNo,
+    });
+    if (!validation.ok) {
+      return res.status(400).json({ error: validation.error });
+    }
+    const result = await manualResolveRefund(refundId, {
+      ...validation.value,
+      actorId: req.auth.userId,
+    });
+    if (result.outcome === 'not_found') {
+      return res.status(404).json({ error: 'Không tìm thấy yêu cầu hoàn tiền.' });
+    }
+    if (result.outcome === 'already_terminal') {
+      return res.status(409).json({
+        error: 'Yêu cầu hoàn tiền đã ở trạng thái cuối và không thể xử lý lại.',
+        code: 'REFUND_ALREADY_TERMINAL',
+        refund: result.refund,
+      });
+    }
+    if (result.outcome === 'duplicate_gateway_txn') {
+      return res.status(409).json({
+        error: 'Mã giao dịch hoàn tiền đã thuộc về một yêu cầu hoàn tiền khác.',
+        code: 'REFUND_GATEWAY_TXN_DUPLICATE',
+        refund: result.refund,
+        conflictingRefundId: result.conflictingRefundId,
+      });
+    }
+    return res.json({
+      ok: true,
+      outcome: result.outcome,
+      orderOutcome: result.orderOutcome ?? null,
+      refund: result.refund,
     });
   } catch (error) {
     return next(error);
