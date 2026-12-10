@@ -22,6 +22,7 @@ import shippingRoutes from './routes/shipping.routes.js';
 import locationsRoutes from './routes/locations.routes.js';
 import demoRoutes from './routes/demo.routes.js';
 import { resetDemoDatabase } from './lib/demoReset.js';
+import { assertDemoModeAllowedInProduction, isDemoModeEnabled } from './lib/demoGuard.js';
 import { ensureWave5Schema } from './lib/wave5Schema.js';
 import { DEFAULT_HOME_PAGE_CONFIG } from './lib/homePageConfig.js';
 import { creditMerchantForDeliveredOrder } from './lib/merchantOrders.js';
@@ -29,6 +30,8 @@ import { canAutomaticallyCancelOrder } from './lib/orderExpiry.js';
 import { normalizeWorkerBatchSize } from './lib/workerBatch.js';
 import pool, { verifyDbConnection } from './db/pool.js';
 import { createRateLimiter, securityHeaders } from './middleware/security.js';
+
+assertDemoModeAllowedInProduction();
 
 const app = express();
 const port = Number(process.env.PORT ?? 3000);
@@ -69,7 +72,9 @@ app.use('/api/v1/vouchers', vouchersRoutes);
 app.use('/api/v1/menu-items', menuItemsRoutes);
 app.use('/api/v1/shipping', shippingRoutes);
 app.use('/api/v1/locations', locationsRoutes);
-app.use('/api/v1/demo', demoRoutes);
+if (isDemoModeEnabled()) {
+  app.use('/api/v1/demo', demoRoutes);
+}
 
 app.use((err, _req, res, _next) => {
   if (err?.message === 'Request aborted' || err?.code === 'ECONNRESET' || err?.code === 'ECONNABORTED') {
@@ -628,6 +633,7 @@ async function ensureRestaurantAddressChangeCoordinates() {
 }
 
 function startDemoAutoResetWorker() {
+  if (!isDemoModeEnabled()) return;
   if (process.env.ENABLE_DEMO_AUTO_RESET !== 'true') return;
 
   console.log('[Demo] Bật cơ chế tự động khôi phục dữ liệu mẫu lúc 03:00 (GMT+7) hàng ngày.');
