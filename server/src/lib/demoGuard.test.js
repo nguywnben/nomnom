@@ -101,6 +101,19 @@ test('assertDemoModeAllowedInProduction refuses demo mode in production without 
   );
 });
 
+test('assertDemoModeAllowedInProduction normalizes NODE_ENV spelling', () => {
+  for (const NODE_ENV of ['Production', 'production ', ' Production ', 'prod', 'PROD']) {
+    assert.throws(
+      () => assertDemoModeAllowedInProduction({ NODE_ENV, DEMO_MODE: 'true' }),
+      (err) => err.code === 'DEMO_MODE_NOT_ALLOWED_IN_PRODUCTION',
+    );
+  }
+
+  assert.doesNotThrow(() =>
+    assertDemoModeAllowedInProduction({ NODE_ENV: 'Production', DEMO_MODE: 'true', ALLOW_PROD_DEMO: 'true' }),
+  );
+});
+
 test('assertDemoModeAllowedInProduction allows explicit opt-in, non-production, and demo-off', () => {
   assert.doesNotThrow(() =>
     assertDemoModeAllowedInProduction({ NODE_ENV: 'production', DEMO_MODE: 'true', ALLOW_PROD_DEMO: 'true' }),

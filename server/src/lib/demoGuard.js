@@ -15,7 +15,8 @@ export function isDemoModeEnabled(env = process.env) {
 }
 
 export function assertDemoModeAllowedInProduction(env = process.env) {
-  if (isDemoModeEnabled(env) && env?.NODE_ENV === 'production' && env?.ALLOW_PROD_DEMO !== 'true') {
+  const nodeEnv = String(env?.NODE_ENV ?? '').trim().toLowerCase();
+  if (isDemoModeEnabled(env) && (nodeEnv === 'production' || nodeEnv === 'prod') && env?.ALLOW_PROD_DEMO !== 'true') {
     const error = new Error(
       'DEMO_MODE=true bị từ chối trong production. Đặt ALLOW_PROD_DEMO=true nếu thật sự cần chạy chế độ demo.',
     );
