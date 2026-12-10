@@ -86,9 +86,10 @@ export function IconButton({ icon, label, variant = 'ghost', size = 'md', badge,
       : size === 'lg'
         ? 'h-14 w-14 md:h-12 md:w-12'
         : 'h-11 w-11 md:h-10 md:w-10';
+  const accessibleLabel = badge ? `${label} ${badge}` : label;
   return (
     <button
-      aria-label={label}
+      aria-label={accessibleLabel}
       title={label}
       className={clsx(
         'relative inline-flex items-center justify-center rounded-md transition-[background-color,border-color,color,box-shadow,transform] duration-200 ease-out',
@@ -104,7 +105,7 @@ export function IconButton({ icon, label, variant = 'ghost', size = 'md', badge,
     >
       <Icon name={icon} size={size === 'sm' ? 16 : 18} />
       {Boolean(badge) && (
-        <span className="pointer-events-none absolute -top-1 -right-1 flex h-4 min-w-[16px] items-center justify-center rounded-full bg-primary px-1 font-mono text-[10px] font-bold leading-none text-white shadow-xs">
+        <span aria-hidden="true" className="pointer-events-none absolute -top-1 -right-1 flex h-4 min-w-[16px] items-center justify-center rounded-full bg-primary px-1 font-mono text-[10px] font-bold leading-none text-white shadow-xs">
           {badge}
         </span>
       )}

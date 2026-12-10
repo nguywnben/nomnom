@@ -2,6 +2,9 @@ import { useState } from 'react';
 import Icon from './Icon.jsx';
 import clsx from 'clsx';
 
+// Read-only ratings render as a single labelled image (stars are decorative
+// spans, not disabled buttons without names). Interactive ratings are real
+// buttons named "N sao" so every control has an accessible name.
 export default function StarRating({
   value = 0,
   onChange,
@@ -22,20 +25,39 @@ export default function StarRating({
     }
   };
 
+  if (readOnly) {
+    return (
+      <div
+        role="img"
+        aria-label={`Đánh giá ${value} trên 5 sao`}
+        className={clsx('inline-flex items-center gap-0.5', className)}
+      >
+        {[1, 2, 3, 4, 5].map((n) => (
+          <span
+            key={n}
+            aria-hidden="true"
+            className={clsx('p-0.5 -m-0.5', display >= n ? 'text-ink' : 'text-muted')}
+          >
+            <Icon name={display >= n ? 'starFilled' : 'star'} size={size} />
+          </span>
+        ))}
+      </div>
+    );
+  }
+
   return (
     <div className={clsx('inline-flex items-center gap-0.5', className)}>
       {[1, 2, 3, 4, 5].map((n) => (
         <button
           key={n}
           type="button"
-          disabled={readOnly}
-          onMouseEnter={() => !readOnly && setHover(n)}
-          onMouseLeave={() => !readOnly && setHover(0)}
+          aria-label={`${n} sao`}
+          onMouseEnter={() => setHover(n)}
+          onMouseLeave={() => setHover(0)}
           onClick={() => handleClick(n)}
-          title={!readOnly && value === n ? 'Nhấp để hủy đánh giá' : undefined}
+          title={value === n ? 'Nhấp để hủy đánh giá' : undefined}
           className={clsx(
-            'p-0.5 -m-0.5 transition-transform active:scale-90',
-            !readOnly && 'cursor-pointer',
+            'cursor-pointer p-0.5 -m-0.5 transition-transform active:scale-90',
             display >= n ? 'text-ink' : 'text-muted',
           )}
         >

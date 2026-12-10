@@ -638,10 +638,9 @@ function HomeDishCard({ dish, onPreview }) {
       onClick={onPreview}
       onMouseEnter={prefetchDishChunk}
       className="group flex w-[232px] shrink-0 cursor-pointer flex-col overflow-hidden rounded-lg border border-hairline-strong bg-surface-card text-left transition-shadow hover:shadow-soft md:w-[248px]"
-      aria-label={`Xem nhanh ${dish.name} từ ${dish.restaurantName}`}
     >
       <div className="relative">
-        <Image src={dish.imageUrl} alt={dish.name} ratio="4/3" className="w-full" />
+        <Image src={dish.imageUrl} alt="" ratio="4/3" className="w-full" />
         {!isOpen && <Badge tone="error" className="absolute left-sm top-sm">Đóng cửa</Badge>}
         {deliveryBadge && (
           <Badge tone="default" className={`absolute left-sm ${!isOpen ? 'top-9' : 'top-sm'}`}>

@@ -646,7 +646,7 @@ function MenuCard({ item, onAdd, onDec, qty = 0, onClick, disabled, restaurantCl
   return (
     <Card
       padded={false}
-      className={`flex overflow-hidden cursor-pointer hover:shadow-soft transition-shadow ${isOutOfStock ? 'opacity-60 select-none' : ''}`}
+      className={`flex overflow-hidden cursor-pointer hover:shadow-soft transition-shadow ${isOutOfStock ? 'select-none' : ''}`}
       onClick={onClick}
     >
       <div className="flex-1 p-base flex flex-col justify-between">

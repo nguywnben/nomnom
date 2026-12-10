@@ -7,14 +7,14 @@ const tones = {
   default: 'bg-surface-strong text-ink',
   dark: 'bg-surface-dark text-on-dark',
   outline: 'bg-canvas border border-hairline-strong text-ink',
-  success: 'bg-[#e6f4ea] text-success',
-  error: 'bg-[#fbeaea] text-error',
-  warning: 'bg-[#fbf1de] text-accent-warning',
+  success: 'bg-[#e6f4ea] text-[#166534]',
+  error: 'bg-[#fbeaea] text-[#b91c1c]',
+  warning: 'bg-[#fbf1de] text-[#8f5700]',
   preview: 'bg-[#f1e8f7] text-accent-preview',
-  live: 'bg-[#e6f4ea] text-success',
-  info: 'bg-[#e8f1fb] text-[#0d74ce]',
+  live: 'bg-[#e6f4ea] text-[#166534]',
+  info: 'bg-[#e8f1fb] text-[#0958a6]',
   critical: 'bg-[#fdecec] text-[#b91c1c]',
-  delivering: 'bg-[#fdf0e6] text-[#ea580c]',
+  delivering: 'bg-[#fdf0e6] text-[#9a3412]',
 };
 
 export default function Badge({ children, tone = 'default', upper = true, dot = false, className }) {

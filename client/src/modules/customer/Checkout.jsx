@@ -614,14 +614,14 @@ export default function CustomerCheckout() {
 
                     <div className="grid grid-cols-2 gap-sm">
                       <div className="flex flex-col gap-1">
-                        <label className="text-body-sm font-medium text-ink">Tỉnh/Thành phố</label>
-                        <Select value={selectedProvinceCode} options={[{ value: '', label: 'Chọn Tỉnh/Thành phố' }, ...provinces.map((item) => ({ value: item.code, label: item.name }))]} onChange={(e) => { const item = provinces.find((value) => value.code === e.target.value); setNewCoordinates(null); setSelectedProvinceCode(e.target.value); setSelectedProvinceName(item?.name ?? ''); setSelectedWardCode(''); setSelectedWardName(''); if (provinceError) setProvinceError(''); }} error={provinceError} />
+                        <label htmlFor="checkout-province" className="text-body-sm font-medium text-ink">Tỉnh/Thành phố</label>
+                        <Select id="checkout-province" value={selectedProvinceCode} options={[{ value: '', label: 'Chọn Tỉnh/Thành phố' }, ...provinces.map((item) => ({ value: item.code, label: item.name }))]} onChange={(e) => { const item = provinces.find((value) => value.code === e.target.value); setNewCoordinates(null); setSelectedProvinceCode(e.target.value); setSelectedProvinceName(item?.name ?? ''); setSelectedWardCode(''); setSelectedWardName(''); if (provinceError) setProvinceError(''); }} error={provinceError} />
                         {provinceError && <div className="text-xs text-red-500 mt-1">{provinceError}</div>}
                       </div>
 
                       <div className="flex flex-col gap-1">
-                        <label className="text-body-sm font-medium text-ink">Phường/Xã</label>
-                        <Select value={selectedWardCode} disabled={!selectedProvinceCode} options={[{ value: '', label: selectedProvinceCode ? 'Chọn Phường/Xã' : 'Chọn Tỉnh/Thành phố trước' }, ...wards.map((item) => ({ value: item.code, label: item.name }))]} onChange={(e) => { const item = wards.find((value) => value.code === e.target.value); setNewCoordinates(null); setSelectedWardCode(e.target.value); setSelectedWardName(item?.name ?? ''); if (wardError) setWardError(''); }} error={wardError} />
+                        <label htmlFor="checkout-ward" className="text-body-sm font-medium text-ink">Phường/Xã</label>
+                        <Select id="checkout-ward" value={selectedWardCode} disabled={!selectedProvinceCode} options={[{ value: '', label: selectedProvinceCode ? 'Chọn Phường/Xã' : 'Chọn Tỉnh/Thành phố trước' }, ...wards.map((item) => ({ value: item.code, label: item.name }))]} onChange={(e) => { const item = wards.find((value) => value.code === e.target.value); setNewCoordinates(null); setSelectedWardCode(e.target.value); setSelectedWardName(item?.name ?? ''); if (wardError) setWardError(''); }} error={wardError} />
                         {wardError && <div className="text-xs text-red-500 mt-1">{wardError}</div>}
                       </div>
                     </div>
@@ -654,8 +654,9 @@ export default function CustomerCheckout() {
                 ) : (
                   <div className="flex flex-col gap-sm">
                     <div className="flex flex-col gap-1">
-                      <label className="text-body-sm font-medium text-ink">Địa chỉ giao hàng</label>
+                      <label htmlFor="checkout-address" className="text-body-sm font-medium text-ink">Địa chỉ giao hàng</label>
                       <select
+                        id="checkout-address"
                         className="flex h-11 w-full items-center rounded-md border border-hairline-strong bg-surface bg-transparent px-3 text-body-base text-ink focus:border-ink hover:border-ink focus:outline-none"
                         value={addressId || ''}
                         onChange={(e) => setAddressId(Number(e.target.value))}
@@ -722,7 +723,7 @@ export default function CustomerCheckout() {
                         <div className="text-caption text-body">{p.detail}</div>
                       </div>
                       {sel && (
-                        <span className="ml-auto inline-flex items-center gap-1 text-caption text-success">
+                        <span className="ml-auto inline-flex items-center gap-1 text-caption text-[#166534]">
                           <Icon name="check" size={12} /> Đã chọn
                         </span>
                       )}
