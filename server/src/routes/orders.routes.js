@@ -12,8 +12,10 @@ import {
   normalizeIdempotencyKey,
 } from '../lib/checkoutIdempotency.js';
 import { calculateOrderFinance } from '../lib/orderFinance.js';
+import { createOrderRateLimiter } from '../middleware/security.js';
 
 const router = Router();
+const orderCreateRateLimit = createOrderRateLimiter();
 router.use(requireAuth);
 router.use(ensureCustomer);
 
@@ -37,7 +39,7 @@ export function generateOrderCode() {
   return `ORD-${code}`;
 }
 
-router.post('/', requireAuth, async (req, res, next) => {
+router.post('/', requireAuth, orderCreateRateLimit, async (req, res, next) => {
   const connection = await pool.getConnection();
   try {
     const { userId: customerId } = req.auth;

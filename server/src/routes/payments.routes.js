@@ -6,12 +6,15 @@ import {
   verifyQuerySignature,
 } from '../lib/vnpay.js';
 import { evaluateVoucher } from '../lib/voucher.js';
+import { createPaymentRateLimiter } from '../middleware/security.js';
 
 const router = Router();
+const paymentCreateRateLimit = createPaymentRateLimiter();
 
 function clientIp(req) {
-  const forwarded = String(req.headers['x-forwarded-for'] || '').split(',')[0].trim();
-  return (forwarded || req.socket.remoteAddress || '127.0.0.1').replace(/^::ffff:/, '');
+  // req.ip is derived by Express from TRUST_PROXY; do not trust a raw
+  // X-Forwarded-For header, which any client can spoof.
+  return String(req.ip || req.socket?.remoteAddress || '127.0.0.1').replace(/^::ffff:/, '');
 }
 
 function paymentConfig() {
@@ -198,8 +201,8 @@ async function findVerifiedPayment(params, config) {
   return { payment };
 }
 
-router.post('/vnpay', requireAuth, ensureCustomer, createVnpayPayment);
-router.post('/vnpay/create', requireAuth, ensureCustomer, createVnpayPayment);
+router.post('/vnpay', requireAuth, ensureCustomer, paymentCreateRateLimit, createVnpayPayment);
+router.post('/vnpay/create', requireAuth, ensureCustomer, paymentCreateRateLimit, createVnpayPayment);
 
 async function processPaymentSuccess(connection, payment, params) {
   // Refund alert cases: money captured after the order expired/was
