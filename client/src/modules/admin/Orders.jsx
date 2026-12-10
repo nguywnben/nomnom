@@ -303,7 +303,7 @@ export default function AdminOrders() {
       refreshAfterRefundAction(refund.orderId ?? refund.order_id);
     } catch (err) {
       pushToast({
-        kind: 'error',
+        kind: err.status === 409 || err.status === 429 ? 'warning' : 'error',
         title: 'Đối soát thất bại',
         message: err.message || 'Không thể đối soát với VNPay.',
       });
