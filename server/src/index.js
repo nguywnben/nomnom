@@ -619,15 +619,44 @@ async function ensureDeliveryNotificationType() {
   }
 }
 
+const WALLET_TX_DEDUPE_HINT = 'Run the dedupe + ALTER in database/migrations/20261210_payment_concurrency.sql (pre-deploy step) before starting the server.';
+
 async function ensureWalletTxReferenceUnique() {
   const [rows] = await pool.query(
     "SHOW INDEX FROM wallet_transactions WHERE Key_name = 'uq_wallet_tx_reference'",
   );
-  if (!rows.length) {
-    console.log('[DB] Thêm unique key uq_wallet_tx_reference cho wallet_transactions');
+  if (rows.length) return;
+
+  // Pre-flight: adding the unique key fails outright on duplicate groups.
+  // Detect them first so a long-lived DB that skipped the migration gets an
+  // actionable boot error instead of a raw ER_DUP_ENTRY from ALTER.
+  const [[dupes]] = await pool.query(
+    `SELECT COUNT(*) AS groups_count FROM (
+       SELECT 1 FROM wallet_transactions
+       WHERE reference_type IS NOT NULL AND reference_id IS NOT NULL
+       GROUP BY wallet_id, reference_type, reference_id, tx_type
+       HAVING COUNT(*) > 1
+     ) duplicate_groups`,
+  );
+  if (Number(dupes?.groups_count ?? 0) > 0) {
+    throw new Error(
+      `[DB] wallet_transactions has ${dupes.groups_count} duplicate (wallet_id, reference_type, reference_id, tx_type) group(s); `
+      + `cannot add uq_wallet_tx_reference. ${WALLET_TX_DEDUPE_HINT}`,
+    );
+  }
+
+  console.log('[DB] Thêm unique key uq_wallet_tx_reference cho wallet_transactions');
+  try {
     await pool.query(
       'ALTER TABLE wallet_transactions ADD UNIQUE KEY uq_wallet_tx_reference (wallet_id, reference_type, reference_id, tx_type)',
     );
+  } catch (error) {
+    // A concurrent boot may have added the key between SHOW INDEX and ALTER.
+    if (error?.code === 'ER_DUP_KEYNAME' || error?.errno === 1061) return;
+    if (error?.code === 'ER_DUP_ENTRY') {
+      throw new Error(`[DB] Duplicate wallet_transactions rows appeared while adding uq_wallet_tx_reference. ${WALLET_TX_DEDUPE_HINT}`, { cause: error });
+    }
+    throw error;
   }
 }
 
