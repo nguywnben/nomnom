@@ -98,7 +98,53 @@ npm run db:migrate:status
 - Nếu server khởi động mà thiếu schema, tiến trình dừng ngay với danh sách
   đối tượng thiếu và nhắc chạy `npm run db:migrate` (không tự sửa DDL).
 
-## 4. Quality gate bắt buộc
+## 4. Worker tiến trình riêng (Slice 8)
+
+Vòng đời đơn và đối soát refund chạy ở **tiến trình worker riêng**, không còn chạy
+trong web process ở production:
+
+| Tiến trình | Lệnh khởi động | Vai trò |
+|---|---|---|
+| Web/API | `npm run start` (`server/src/index.js`) | HTTP API; chỉ chạy sweep inline khi `ENABLE_INLINE_WORKER` cho phép |
+| Worker | `npm run start:worker` (`server/src/worker.js`) | Tick ngay khi khởi động rồi lặp mỗi `WORKER_INTERVAL_MS` (mặc định 60s) |
+
+- Hai tiến trình dùng **cùng biến môi trường DB**. Chạy `npm run db:migrate` trước
+  (mục 3) để có bảng heartbeat `worker_leases`; worker khởi động sẽ dừng ngay nếu
+  thiếu schema lõi, giống web.
+- Một tick gồm 5 sweep đơn (hết hạn thanh toán 30 phút; `delivering` quá 2 giờ tự
+  hoàn tất kèm ghi doanh thu quán; `placed` chưa được nhận sau 10 phút tự hủy;
+  `accepted`/`preparing` treo quá 60 phút tự hủy; treo quá 12 giờ tự hủy) và sweep
+  đối soát refund VNPay còn ở `initiated` qua QueryDR. Mỗi sweep chạy trong
+  **transaction riêng**: một sweep lỗi chỉ rollback sweep đó, các sweep còn lại
+  vẫn chạy và được ghi log `worker.sweep_failed`.
+- Tick được giữ bằng MySQL advisory lock `GET_LOCK('nomnom_order_worker:<database>', 0)`
+  trên một connection riêng: đúng **một** worker trong toàn cụm tick tại một thời
+  điểm; worker khác ghi `worker.lease_contended` và bỏ qua tick. Chạy nhiều replica
+  worker là an toàn; tiến trình giữ lock bị hủy đột ngột thì MySQL tự nhả lock.
+- `ENABLE_INLINE_WORKER`: `'true'`/`'false'` ghi đè tuyệt đối; bỏ trống = **false ở
+  production** (bắt buộc chạy `start:worker`) và true ở dev. Rollback của slice này:
+  dừng worker, đặt `ENABLE_INLINE_WORKER=true` cho web rồi khởi động lại web —
+  web sẽ chạy lại đúng các sweep + đối soát refund như trước.
+- Heartbeat: mỗi tick upsert `worker_leases` (`last_seen_at`, `last_tick_at`,
+  `last_status`, `instance_id`) và ghi log cấu trúc JSON theo từng sweep
+  (`worker.tick_started`, `worker.sweep_completed`, `worker.refund_reconcile_completed`,
+  `worker.heartbeat`, …) kèm `entryPoint` (`standalone-worker` hoặc
+  `web-inline-worker`) và `tickId`. Cảnh báo vận hành gợi ý: `last_seen_at` cũ hơn
+  ba lần `WORKER_INTERVAL_MS`. Heartbeat là best-effort — thiếu bảng (chưa migrate)
+  chỉ ghi `worker.heartbeat_failed`, tick vẫn chạy.
+- Biến môi trường worker: `ORDER_EXPIRY_BATCH_SIZE` (mặc định 100, tối đa 500),
+  `WORKER_INTERVAL_MS` (mặc định 60000), `WORKER_REFUND_BATCH_SIZE` (mặc định 20),
+  `WORKER_REFUND_DEADLINE_MS` (mặc định 45000; `0` nghĩa là không bắt đầu đợt
+  đối soát mới trong tick), `SHUTDOWN_TIMEOUT_MS` (mặc định 15000).
+- Cron/smoke một lần: `npm run worker:once` chạy đúng một tick rồi thoát; thoát
+  mã 0 khi tick hoàn tất hoặc bị tranh lease (bỏ qua sạch), mã 1 khi có sweep lỗi
+  hoặc không khởi động được.
+- Shutdown mềm: cả web và worker đều bắt `SIGTERM`/`SIGINT` — dừng nhận việc mới,
+  tick đang chạy sẽ commit (hoặc rollback) trọn sweep hiện tại rồi bỏ qua phần còn
+  lại, nhả lease, đóng server/pool rồi thoát 0. Toàn bộ quá trình bị giới hạn bởi
+  `SHUTDOWN_TIMEOUT_MS`; quá hạn hoặc nhận tín hiệu thứ hai sẽ thoát 1.
+
+## 5. Quality gate bắt buộc
 
 Khởi động API trước nếu chạy kèm smoke test. Mật khẩu demo chỉ truyền qua biến môi trường:
 
@@ -111,7 +157,7 @@ Remove-Item Env:NOMNOM_DEMO_PASSWORD
 Mỗi vòng chạy client lint/test/build, server tests/syntax, audit dependency và authorization
 smoke cho ba vai trò. Chỉ GO khi hai vòng liên tiếp cùng xanh.
 
-## 5. Build artifact
+## 6. Build artifact
 
 Sau gate cuối, dùng đúng thư mục `client/dist` vừa tạo. Lưu artifact cùng:
 
@@ -123,7 +169,7 @@ Sau gate cuối, dùng đúng thư mục `client/dist` vừa tạo. Lưu artifac
 
 Không build lại sau khi đã chốt checksum. Nếu code đổi, hủy artifact cũ và chạy lại toàn bộ gate.
 
-## 6. Rollback
+## 7. Rollback
 
 Rollback ứng dụng bằng cách triển khai lại commit đã duyệt trước đó; không dùng `git reset --hard`
 trên workspace có thay đổi. Nếu migration đã chạy, dùng rollback migration tương ứng hoặc khôi phục
@@ -136,7 +182,7 @@ Rollback ngay khi có một trong các dấu hiệu:
 - màn trắng hoặc API lỗi trên luồng demo chính;
 - migration làm thay đổi đơn không thuộc dữ liệu demo.
 
-## 7. Go/No-Go
+## 8. Go/No-Go
 
 **GO** khi gate hai vòng xanh, backup và artifact có checksum, smoke ba vai trò pass, không còn P0/P1.
 

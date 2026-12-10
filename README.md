@@ -169,6 +169,10 @@ Copy the committed example files; never commit real `.env` files.
 | `SMTP_*` | For real email | SMTP transport; development logs OTP when omitted |
 | `VNPAY_TMN_CODE`, `VNPAY_HASH_SECRET` | For VNPay | Sandbox merchant credentials; never commit them |
 | `ORDER_EXPIRY_BATCH_SIZE` | No | Worker batch size, defaults to 100 and caps at 500 |
+| `ENABLE_INLINE_WORKER` | No | `true`/`false` override for running order sweeps in the web process; empty = false in production (run `npm run start:worker` separately), true in dev |
+| `WORKER_INTERVAL_MS` | No | Worker tick interval in ms, defaults to 60000 (min 250) |
+| `WORKER_REFUND_BATCH_SIZE`, `WORKER_REFUND_DEADLINE_MS` | No | VNPay initiated-refund reconciliation batch per tick (default 20) and start budget in ms (default 45000; 0 starts no new attempts) |
+| `SHUTDOWN_TIMEOUT_MS` | No | Graceful SIGTERM/SIGINT budget for web and worker processes, defaults to 15000 |
 
 ### Client
 
