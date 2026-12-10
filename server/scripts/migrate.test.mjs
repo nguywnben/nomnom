@@ -56,6 +56,21 @@ test('partially recorded baseline self-heals: remaining pre-runner files baselin
   assert.ok(!plan.pending.includes('20261210_payment_concurrency.sql'));
 });
 
+test('missing pre-runner row after catch-up still baselines, never executes (defense in depth)', () => {
+  const files = [
+    '20260711_wave4_foundation.sql',
+    '20261210_payment_concurrency.sql',
+    FIRST_MANAGED_MIGRATION,
+  ];
+  const applied = new Map([
+    ['20260711_wave4_foundation.sql', 'a'.repeat(64)],
+    [FIRST_MANAGED_MIGRATION, 'b'.repeat(64)],
+  ]);
+  const plan = planMigrations({ files, appliedChecksums: applied, hasCoreSchema: true });
+  assert.deepEqual(plan.baseline, ['20261210_payment_concurrency.sql']);
+  assert.deepEqual(plan.pending, []);
+});
+
 test('partial baseline without core schema still fails fast', () => {
   const applied = new Map([['20260711_wave4_foundation.sql', 'a'.repeat(64)]]);
   assert.throws(

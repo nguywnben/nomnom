@@ -85,9 +85,12 @@ export function planMigrations({ files, appliedChecksums, hasCoreSchema }) {
     };
   }
 
+  // Catch-up already recorded: normally every pre-runner file is recorded
+  // too. If one is missing (e.g. a tracking row was deleted by hand), still
+  // baseline it — pre-runner files must never execute, in any state.
   return {
-    baseline: [],
-    pending: files.filter((filename) => !applied.has(filename)),
+    baseline: files.filter((filename) => filename < FIRST_MANAGED_MIGRATION && !applied.has(filename)),
+    pending: files.filter((filename) => filename >= FIRST_MANAGED_MIGRATION && !applied.has(filename)),
   };
 }
 
