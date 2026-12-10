@@ -1,7 +1,7 @@
 // Service worker — offline shell cho NomNom (chỉ đăng ký ở production).
 // Chiến lược: network-first cho navigation (luôn lấy bản mới khi online),
 // cache-first cho assets đã build (tên file có hash nên bất biến).
-const CACHE = 'nomnom-shell-v1';
+const CACHE = 'nomnom-shell-v2';
 const PRECACHE = ['/', '/app', '/manifest.webmanifest'];
 
 self.addEventListener('install', (event) => {
@@ -28,6 +28,8 @@ self.addEventListener('fetch', (event) => {
 
   const url = new URL(request.url);
   if (url.origin !== self.location.origin) return;
+  // Không bao giờ cache API: response chứa dữ liệu đã xác thực theo user.
+  if (url.pathname.startsWith('/api/')) return;
 
   // Navigation: network-first, fallback cache.
   if (request.mode === 'navigate') {

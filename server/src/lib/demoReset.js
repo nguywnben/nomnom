@@ -91,7 +91,7 @@ export async function resetDemoDatabase() {
   try {
     console.log(`[Demo] Bắt đầu nạp lại dữ liệu mẫu từ ${path.basename(seedPath)}...`);
     await connection.query(sql);
-    await ensureWave5Schema();
+    await ensureWave5Schema(connection);
     lastResetTimestamp = new Date().toISOString();
     console.log(`[Demo] Khôi phục dữ liệu mẫu hoàn tất lúc ${lastResetTimestamp}.`);
     return {
