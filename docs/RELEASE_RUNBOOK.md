@@ -179,6 +179,14 @@ Suite dùng lại phiên đăng nhập qua API cho từng test (refresh token xo
 dụng `storageState` dùng chung) và gộp mỗi vai trò thành một journey dài để không chạm rate
 limit xác thực của API.
 
+Giới hạn xác thực API (60 request/5 phút/IP trên nhóm `/api/v1/auth`, lưu trong bộ nhớ tiến
+trình) có nghĩa là **một vòng `--smoke --e2e` gộp chung một tiến trình API sẽ chạm 429** ở
+test đăng nhập cuối (đã kiểm chứng tại máy). Quy trình hai vòng E2E liên tiếp: chạy
+`--rounds 1 --e2e` hai lần trên cùng một DB, **khởi động lại API giữa hai vòng** để mở cửa sổ
+rate limit mới (DB dùng lại được — fixture sweep của Slice 6 đã tự dọn từ Slice 10). Vòng
+`--rounds 2 --smoke` chạy nguyên văn trên một DB/API không bị ảnh hưởng (smoke tốn ít
+auth call hơn nhiều). CI không gặp giới hạn này vì smoke và E2E ở hai job/tiến trình riêng.
+
 ## 6. Build artifact
 
 Sau gate cuối, dùng đúng thư mục `client/dist` vừa tạo. Lưu artifact cùng:
