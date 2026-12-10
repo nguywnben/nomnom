@@ -39,6 +39,31 @@ test('first run on an existing database baselines pre-runner files only', () => 
   assert.deepEqual(plan.pending, [FIRST_MANAGED_MIGRATION, '20261212_future_slice.sql']);
 });
 
+test('partially recorded baseline self-heals: remaining pre-runner files baseline, never execute', () => {
+  // Auditor wedge scenario: crash mid-baseline left one pre-runner row
+  // recorded and the catch-up missing. The next run must baseline the
+  // remaining pre-runner files instead of executing them.
+  const files = [
+    '20260711_wave4_foundation.sql',
+    '20261210_payment_concurrency.sql',
+    FIRST_MANAGED_MIGRATION,
+    '20261212_future.sql',
+  ];
+  const applied = new Map([['20260711_wave4_foundation.sql', 'a'.repeat(64)]]);
+  const plan = planMigrations({ files, appliedChecksums: applied, hasCoreSchema: true });
+  assert.deepEqual(plan.baseline, ['20261210_payment_concurrency.sql']);
+  assert.deepEqual(plan.pending, [FIRST_MANAGED_MIGRATION, '20261212_future.sql']);
+  assert.ok(!plan.pending.includes('20261210_payment_concurrency.sql'));
+});
+
+test('partial baseline without core schema still fails fast', () => {
+  const applied = new Map([['20260711_wave4_foundation.sql', 'a'.repeat(64)]]);
+  assert.throws(
+    () => planMigrations({ files: [FIRST_MANAGED_MIGRATION], appliedChecksums: applied, hasCoreSchema: false }),
+    /Import database\/nomnom\.sql first/,
+  );
+});
+
 test('first run without core schema fails with an actionable message', () => {
   assert.throws(
     () => planMigrations({ files: [FIRST_MANAGED_MIGRATION], appliedChecksums: new Map(), hasCoreSchema: false }),

@@ -56,7 +56,8 @@ npm run db:migrate:status
 
 - Runner ghi các migration đã áp vào bảng `schema_migrations`
   (`filename`, `checksum`, `applied_at`) và khóa bằng MySQL advisory lock
-  `GET_LOCK('nomnom_db_migrate', 30)` nên chạy lại lần hai là no-op an toàn.
+  `GET_LOCK('nomnom_db_migrate:<database>', 30)` nên chạy lại lần hai là
+  no-op an toàn (chi tiết lock theo database ở gạch đầu dòng dưới).
 - Database có sẵn từ trước runner: lần chạy đầu tiên **baseline** (ghi nhận,
   không thực thi lại) các file trước `20261211_boot_ddl_catchup.sql` vì
   `database/nomnom.sql` đã phản ánh chúng; file catch-up và mọi file mới hơn
@@ -67,6 +68,10 @@ npm run db:migrate:status
   cảnh báo rồi chạy tiếp.
 - Lock có phạm vi theo database (`nomnom_db_migrate:<database>`), nên nhiều
   database trên cùng một MySQL instance không chặn nhau.
+- Quyền tối thiểu: vì server không còn chạy DDL khi khởi động, tài khoản app
+  production chỉ cần quyền DML trên schema ứng dụng; cấp quyền DDL
+  (`ALTER`, `CREATE`, `DROP`, `CREATE ROUTINE`) cho tài khoản migrator riêng
+  chỉ dùng khi chạy `db:migrate`.
 - Chỉ chạy migration qua `npm run db:migrate`; **không** pipe file vào
   `mysql` CLI. Migration catch-up dùng `CREATE PROCEDURE` guard (cần quyền
   `CREATE ROUTINE`, không hỗ trợ trên TiDB — với TiDB phải chạy migration

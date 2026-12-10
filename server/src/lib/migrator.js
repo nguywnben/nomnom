@@ -65,16 +65,21 @@ export function checksumSql(sql) {
 export function planMigrations({ files, appliedChecksums, hasCoreSchema }) {
   const applied = appliedChecksums ?? new Map();
 
-  if (applied.size === 0) {
+  // Until FIRST_MANAGED_MIGRATION is recorded, this database has never
+  // completed a runner-managed migration, so every unrecorded pre-runner
+  // file must be baselined — never executed. This also self-heals a crash
+  // mid-baseline (partial rows recorded): the next run baselines the rest
+  // instead of executing non-re-runnable historical SQL.
+  if (!applied.has(FIRST_MANAGED_MIGRATION)) {
     if (!hasCoreSchema) {
       throw new Error(
-        'Database has no core schema (users table missing) and no schema_migrations rows. '
+        'Database has no core schema (users table missing) and no completed runner migrations. '
         + 'Import database/nomnom.sql first, then run npm run db:migrate.',
       );
     }
     return {
-      baseline: files.filter((filename) => filename < FIRST_MANAGED_MIGRATION),
-      pending: files.filter((filename) => filename >= FIRST_MANAGED_MIGRATION),
+      baseline: files.filter((filename) => filename < FIRST_MANAGED_MIGRATION && !applied.has(filename)),
+      pending: files.filter((filename) => filename >= FIRST_MANAGED_MIGRATION && !applied.has(filename)),
     };
   }
 
@@ -172,10 +177,19 @@ export async function runMigrations(connection, { migrationsDirectory, strict = 
     });
 
     const baselined = [];
-    for (const filename of plan.baseline) {
-      await recordMigration(connection, byFilename.get(filename));
-      baselined.push(filename);
-      logger.log(`[migrate] baselined ${filename}`);
+    if (plan.baseline.length > 0) {
+      // Single multi-row INSERT: baselining is all-or-nothing per statement,
+      // and planMigrations self-heals any partial state on the next run.
+      const placeholders = plan.baseline.map(() => '(?, ?)').join(', ');
+      const values = plan.baseline.flatMap((filename) => {
+        const file = byFilename.get(filename);
+        return [file.filename, file.checksum];
+      });
+      await connection.query(`INSERT INTO schema_migrations (filename, checksum) VALUES ${placeholders}`, values);
+      for (const filename of plan.baseline) {
+        baselined.push(filename);
+        logger.log(`[migrate] baselined ${filename}`);
+      }
     }
 
     const appliedNow = [];
