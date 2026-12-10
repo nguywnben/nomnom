@@ -29,6 +29,25 @@ Log thành công:
 
 ---
 
+## Chạy migration trước khi deploy (pre-deploy bắt buộc)
+
+Server không còn tự tạo/sửa schema khi khởi động. Sau khi gắn `MYSQL_URL`
+đúng (hoặc trước mỗi lần deploy có migration mới), chạy một lần từ thư mục
+`server` với cùng biến môi trường như service:
+
+```
+npm run db:migrate
+npm run db:migrate:status
+```
+
+Runner dùng MySQL advisory lock nên hai lần chạy đồng thời vẫn an toàn;
+chạy lại là no-op. Database mới: import `database/nomnom.sql` trước, rồi
+chạy `db:migrate`. Chi tiết: `docs/RELEASE_RUNBOOK.md` mục 3. Nếu log boot
+báo `[DB] Required schema is missing: ...`, nghĩa là bước này chưa chạy trên
+database đó — chạy `db:migrate` rồi deploy lại.
+
+---
+
 ## Cách 2: từng biến (Reference, không copy password)
 
 Trên **nomnom**, xóa biến cũ rồi thêm Reference:

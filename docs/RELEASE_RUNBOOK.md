@@ -42,12 +42,32 @@ Script chỉ chấp nhận file backup chuẩn trong `backups/`, tự tạo data
 Luôn khôi phục thử vào database tạm trước; không ghi đè database đang chạy khi chưa có
 backup mới và người phụ trách xác nhận.
 
-## 3. Migration
+## 3. Migration (pre-deploy, bắt buộc)
 
-Với database đã tồn tại, áp migration theo thứ tự trong `docs/README.md`. Các migration
-ngày 31/08 gồm idempotency checkout, ownership upload và đối soát tài chính demo.
-Migration đối soát tài chính chỉ tác động `order_code LIKE 'DEMO-%'`; rollback chính xác nằm
-tại `database/migrations/20260831_reconcile_demo_finance_rollback.sql`.
+Schema được quản lý bằng migration có phiên bản trong `database/migrations/`;
+server **không** tự chạy DDL khi khởi động. Trước khi deploy/restart ứng dụng
+(hoặc sau khi import `database/nomnom.sql` lên database mới), chạy từ thư mục
+`server`:
+
+```powershell
+npm run db:migrate
+npm run db:migrate:status
+```
+
+- Runner ghi các migration đã áp vào bảng `schema_migrations`
+  (`filename`, `checksum`, `applied_at`) và khóa bằng MySQL advisory lock
+  `GET_LOCK('nomnom_db_migrate', 30)` nên chạy lại lần hai là no-op an toàn.
+- Database có sẵn từ trước runner: lần chạy đầu tiên **baseline** (ghi nhận,
+  không thực thi lại) các file trước `20261211_boot_ddl_catchup.sql` vì
+  `database/nomnom.sql` đã phản ánh chúng; file catch-up và mọi file mới hơn
+  được thực thi thật. Migration mới phải viết idempotent (DDL có guard).
+- `db:migrate:status` liệt kê applied/pending và cảnh báo checksum drift nếu
+  file đã áp bị sửa sau khi áp.
+- File `*_rollback.sql` là script rollback thủ công, không được runner tự áp.
+  Migration đối soát tài chính chỉ tác động `order_code LIKE 'DEMO-%'`;
+  rollback nằm tại `database/migrations/20260831_reconcile_demo_finance_rollback.sql`.
+- Nếu server khởi động mà thiếu schema, tiến trình dừng ngay với danh sách
+  đối tượng thiếu và nhắc chạy `npm run db:migrate` (không tự sửa DDL).
 
 ## 4. Quality gate bắt buộc
 
