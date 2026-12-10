@@ -22,7 +22,12 @@ function forbidden(res, code, message) {
   return res.status(403).json({ error: message, code });
 }
 
-/** Reject requests whose Origin header is present but not allowlisted. */
+/**
+ * Reject requests whose Origin header is present but not allowlisted.
+ * Deliberately lenient about a missing Origin: used only by GET /auth/csrf,
+ * which is a safe method gated by the HttpOnly refresh cookie. The mutating
+ * cookie endpoints use requireCookieAuthCsrf below, which is strict.
+ */
 export function requireAllowedOrigin(req, res, next) {
   const origin = req.headers?.origin;
   if (origin && !isOriginAllowed(origin, getAllowedOrigins())) {
@@ -37,7 +42,9 @@ export function requireAllowedOrigin(req, res, next) {
  */
 export function requireCookieAuthCsrf(req, res, next) {
   const origin = req.headers?.origin;
-  if (origin && !isOriginAllowed(origin, getAllowedOrigins())) {
+  // Strict: browser POSTs always send Origin, so a missing Origin is rejected.
+  // Non-browser clients must send an explicit allowlisted Origin.
+  if (!origin || !isOriginAllowed(origin, getAllowedOrigins())) {
     return forbidden(res, 'CSRF_ORIGIN_REJECTED', 'Origin không được phép.');
   }
   const cookieToken = getCookieValue(req, CSRF_COOKIE_NAME);

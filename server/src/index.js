@@ -31,8 +31,10 @@ import { normalizeWorkerBatchSize } from './lib/workerBatch.js';
 import pool, { verifyDbConnection } from './db/pool.js';
 import { createRateLimiter, securityHeaders } from './middleware/security.js';
 import { assertJwtSecretStrong } from './lib/auth.js';
+import { assertCookieConfig } from './lib/cookies.js';
 
 assertJwtSecretStrong();
+assertCookieConfig();
 assertDemoModeAllowedInProduction();
 
 const app = express();

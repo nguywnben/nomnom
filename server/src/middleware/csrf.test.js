@@ -79,6 +79,25 @@ test('requireCookieAuthCsrf rejects missing or mismatched CSRF tokens with 403',
   }
 });
 
+test('requireCookieAuthCsrf rejects a missing Origin even with a valid token', () => {
+  const prev = process.env.CORS_ORIGIN;
+  process.env.CORS_ORIGIN = withEnv.CORS_ORIGIN;
+  try {
+    const { res, called } = run(requireCookieAuthCsrf, {
+      headers: {
+        cookie: 'nomnom_csrf=token-123',
+        'x-csrf-token': 'token-123',
+      },
+    });
+    assert.equal(called, false);
+    assert.equal(res.statusCode, 403);
+    assert.equal(res.payload.code, 'CSRF_ORIGIN_REJECTED');
+  } finally {
+    if (prev === undefined) delete process.env.CORS_ORIGIN;
+    else process.env.CORS_ORIGIN = prev;
+  }
+});
+
 test('requireCookieAuthCsrf rejects a disallowed Origin even with a valid token', () => {
   const prev = process.env.CORS_ORIGIN;
   process.env.CORS_ORIGIN = withEnv.CORS_ORIGIN;

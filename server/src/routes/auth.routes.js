@@ -114,6 +114,9 @@ async function issueSession(userRow, roles, req, res, { remember = true, executo
 
   return {
     accessToken,
+    // CSRF token (double-submit value, không phải credential) để client giữ
+    // trong bộ nhớ khi cookie không đọc được cross-host.
+    csrfToken,
     expiresIn: accessExpiresInSeconds(),
     user: await serializeUser(userRow, roles),
   };
@@ -453,7 +456,8 @@ router.get('/csrf', requireAllowedOrigin, async (req, res, next) => {
     }
     const tokenHash = hashToken(raw);
     const [rows] = await pool.query(
-      `SELECT rt.is_remembered, rt.expires_at, rt.revoked_at, u.status, u.suspension_expires_at
+      `SELECT rt.is_remembered, rt.revoked_at, (rt.expires_at > NOW()) AS token_not_expired,
+              u.status, u.suspension_expires_at
        FROM refresh_tokens rt
        INNER JOIN users u ON u.id = rt.user_id
        WHERE rt.token_hash = ?
@@ -461,7 +465,7 @@ router.get('/csrf', requireAllowedOrigin, async (req, res, next) => {
       [tokenHash],
     );
     const row = rows[0];
-    if (!row || row.revoked_at || new Date(row.expires_at) <= new Date() || !isUserActive(row)) {
+    if (!row || row.revoked_at || Number(row.token_not_expired) !== 1 || !isUserActive(row)) {
       return res.status(401).json({ error: 'Unauthorized' });
     }
     const remember = row.is_remembered == null ? true : Boolean(row.is_remembered);
@@ -491,6 +495,8 @@ router.post('/refresh', requireCookieAuthCsrf, async (req, res, next) => {
     const tokenHash = hashToken(raw);
     const [rows] = await connection.query(
       `SELECT rt.id AS token_id, rt.user_id, rt.expires_at, rt.revoked_at, rt.is_remembered,
+              (rt.expires_at > NOW()) AS token_not_expired,
+              TIMESTAMPDIFF(SECOND, rt.revoked_at, NOW()) AS revoked_age_seconds,
               u.email, u.phone, u.full_name, u.avatar_url,
               u.primary_role, u.status, u.suspension_expires_at
        FROM refresh_tokens rt
@@ -506,8 +512,16 @@ router.post('/refresh', requireCookieAuthCsrf, async (req, res, next) => {
     }
 
     if (row.revoked_at) {
-      // Reuse detection: token đã rotate bị trình diện lại → coi như lộ token,
-      // thu hồi toàn bộ phiên của user.
+      // Grace window: token vừa bị rotate trong ~30 giây thường là tab thứ hai
+      // cùng trình diện token cũ (single-flight chỉ có trong từng tab). Trả 401
+      // trơn, không thu hồi toàn bộ và không xóa cookie của phiên successor.
+      // revoked_age_seconds tính bằng NOW() của MySQL để tránh lệch múi giờ JS.
+      if (Number(row.revoked_age_seconds) <= 30) {
+        await connection.rollback();
+        return res.status(401).json({ error: 'Invalid refresh token' });
+      }
+      // Reuse detection: token đã rotate từ lâu bị trình diện lại → coi như lộ
+      // token, thu hồi toàn bộ phiên của user.
       await connection.query(
         'UPDATE refresh_tokens SET revoked_at = NOW() WHERE user_id = ? AND revoked_at IS NULL',
         [row.user_id],
@@ -517,7 +531,7 @@ router.post('/refresh', requireCookieAuthCsrf, async (req, res, next) => {
       return res.status(401).json({ error: 'Invalid refresh token' });
     }
 
-    if (new Date(row.expires_at) <= new Date()) {
+    if (Number(row.token_not_expired) !== 1) {
       await connection.rollback();
       return res.status(401).json({ error: 'Invalid refresh token' });
     }
@@ -575,6 +589,7 @@ router.post('/refresh', requireCookieAuthCsrf, async (req, res, next) => {
     setAuthCookies(res, { refreshToken: nextRefreshToken, csrfToken, remember });
     res.json({
       accessToken,
+      csrfToken,
       expiresIn: accessExpiresInSeconds(),
       user: await serializeUser(userRow, roles),
     });

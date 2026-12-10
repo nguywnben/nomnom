@@ -4,6 +4,7 @@ import test from 'node:test';
 import {
   CSRF_COOKIE_NAME,
   REFRESH_COOKIE_NAME,
+  assertCookieConfig,
   clearAuthCookies,
   csrfCookieOptions,
   getCookieValue,
@@ -93,6 +94,17 @@ test('clearAuthCookies expires both cookies with matching paths', () => {
   const csrf = res.calls.find((c) => c.name === CSRF_COOKIE_NAME);
   assert.equal(refresh.options.path, '/api/v1/auth');
   assert.equal(csrf.options.path, '/');
+});
+
+test('assertCookieConfig refuses COOKIE_SECURE=false in production only', () => {
+  assert.throws(
+    () => assertCookieConfig({ NODE_ENV: 'production', COOKIE_SECURE: 'false' }),
+    (err) => err.code === 'COOKIE_SECURE_DISABLED_IN_PRODUCTION',
+  );
+  assert.doesNotThrow(() => assertCookieConfig({ NODE_ENV: 'production', COOKIE_SECURE: 'true' }));
+  assert.doesNotThrow(() => assertCookieConfig({ NODE_ENV: 'production' }));
+  assert.doesNotThrow(() => assertCookieConfig({ NODE_ENV: 'test', COOKIE_SECURE: 'false' }));
+  assert.doesNotThrow(() => assertCookieConfig({}));
 });
 
 test('timingSafeTokenEqual compares without leaking length mismatches', () => {

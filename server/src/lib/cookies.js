@@ -35,6 +35,22 @@ export function resolveSameSite(env = process.env) {
   return 'lax';
 }
 
+/**
+ * Fail fast at boot: COOKIE_SECURE=false in production would send the refresh
+ * cookie over HTTP (and browsers reject SameSite=None cookies without Secure).
+ */
+export function assertCookieConfig(env = process.env) {
+  const override = String(env?.COOKIE_SECURE ?? '').trim().toLowerCase();
+  if (isProductionEnv(env) && override === 'false') {
+    const error = new Error(
+      'COOKIE_SECURE=false bị từ chối trong production: refresh cookie phải có Secure. Bỏ COOKIE_SECURE hoặc đặt true.',
+    );
+    error.status = 500;
+    error.code = 'COOKIE_SECURE_DISABLED_IN_PRODUCTION';
+    throw error;
+  }
+}
+
 export function resolveCookieSecure(env = process.env) {
   const override = String(env?.COOKIE_SECURE ?? '').trim().toLowerCase();
   if (override === 'true') return true;
