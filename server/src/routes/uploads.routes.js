@@ -8,6 +8,11 @@ import {
 } from '../lib/cloudinary.js';
 import pool from '../db/pool.js';
 import { canDeleteUpload, normalizeOwnedPublicId } from '../lib/uploadOwnership.js';
+import {
+  MAX_CONCURRENT_UPLOADS,
+  createUploadGate,
+  validateImageBuffer,
+} from '../lib/imageUpload.js';
 
 const router = Router();
 
@@ -16,10 +21,11 @@ const upload = multer({
   limits: { fileSize: 5 * 1024 * 1024 },
 });
 
-const allowedMimeTypes = new Set(['image/jpeg', 'image/png', 'image/webp']);
 const uploadWindowMs = 60 * 1000;
 const maxUploadsPerWindow = 20;
+const maxTrackedUploadUsers = 10_000;
 const userUploadHistory = new Map();
+const uploadGate = createUploadGate(MAX_CONCURRENT_UPLOADS);
 
 function isAbortedUploadError(error, req) {
   return (
@@ -41,6 +47,9 @@ function enforceRateLimit(userId) {
   }
 
   recent.push(now);
+  if (!userUploadHistory.has(userId) && userUploadHistory.size >= maxTrackedUploadUsers) {
+    userUploadHistory.delete(userUploadHistory.keys().next().value);
+  }
   userUploadHistory.set(userId, recent);
 }
 
@@ -63,14 +72,17 @@ router.post('/', requireAuth, handleUpload, async (req, res, next) => {
       return res.status(400).json({ error: 'Vui lòng chọn một file ảnh.' });
     }
 
-    if (!allowedMimeTypes.has(file.mimetype)) {
-      return res.status(400).json({ error: 'Chỉ hỗ trợ jpg, png và webp.' });
+    // Magic-byte validation: never trust the client-supplied MIME type.
+    // HTML/SVG bytes labeled image/jpeg are rejected here with 400.
+    const validation = validateImageBuffer({ buffer: file.buffer, mimetype: file.mimetype });
+    if (!validation.ok) {
+      return res.status(validation.status).json({ error: validation.message, code: validation.code });
     }
 
     enforceRateLimit(req.auth.userId);
 
     const folder = normalizeUploadFolder(req.body?.folder ?? req.query?.folder);
-    const result = await uploadImageBuffer({ buffer: file.buffer, folder });
+    const result = await uploadGate.run(() => uploadImageBuffer({ buffer: file.buffer, folder }));
 
     try {
       await pool.query(
