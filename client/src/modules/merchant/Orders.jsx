@@ -351,7 +351,7 @@ export default function MerchantOrders() {
                     className="!p-base"
                   />
                 ) : (
-                  <ul className="flex flex-col gap-2">
+                  <div className="flex flex-col gap-2">
                     {list.map((order) => (
                       <OrderCard
                         key={order.orderCode}
@@ -368,7 +368,7 @@ export default function MerchantOrders() {
                         onPrint={() => printOrderReceipt(order)}
                       />
                     ))}
-                  </ul>
+                  </div>
                 )}
               </div>
             );
@@ -427,7 +427,7 @@ function OrderCard({ order, busy, isToday = true, onAction, onCancel, onChat, on
         </span>
         <div className="flex items-center gap-1 shrink-0">
           {isLate && (
-            <Badge tone="error" dot className="text-[11px] font-semibold animate-pulse">
+            <Badge tone="error" dot className="text-[11px] font-semibold">
               Trễ ({mins}p)
             </Badge>
           )}

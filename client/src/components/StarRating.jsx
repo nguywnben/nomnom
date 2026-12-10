@@ -57,7 +57,7 @@ export default function StarRating({
           onClick={() => handleClick(n)}
           title={value === n ? 'Nhấp để hủy đánh giá' : undefined}
           className={clsx(
-            'cursor-pointer p-0.5 -m-0.5 transition-transform active:scale-90',
+            'grid min-h-6 min-w-6 cursor-pointer place-items-center p-0.5 -m-0.5 transition-transform active:scale-90',
             display >= n ? 'text-ink' : 'text-muted',
           )}
         >

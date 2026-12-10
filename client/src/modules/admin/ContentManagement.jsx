@@ -9,7 +9,7 @@ import ImageUploader from '../../components/ImageUploader.jsx';
 import Input, { Textarea } from '../../components/Input.jsx';
 import Modal from '../../components/Modal.jsx';
 import Switch from '../../components/Switch.jsx';
-import Tabs from '../../components/Tabs.jsx';
+import Tabs, { TabPanel } from '../../components/Tabs.jsx';
 import { useApp } from '../../context/AppContext.jsx';
 import {
   createAdminCuisineApi,
@@ -294,10 +294,9 @@ export default function ContentManagement() {
       />
 
       {/* TAB 1: BỐ CỤC TRANG CHỦ */}
-      <div
+      <TabPanel
         id="contentmgmt-panel-home"
-        role="tabpanel"
-        aria-labelledby="contentmgmt-tab-home"
+        labelledBy="contentmgmt-tab-home"
         hidden={activeTab !== 'home'}
         className="space-y-base"
       >
@@ -381,13 +380,12 @@ export default function ContentManagement() {
               </Card>
             </>
           )}
-      </div>
+      </TabPanel>
 
       {/* TAB 2: LOẠI HÌNH ẨM THỰC */}
-      <div
+      <TabPanel
         id="contentmgmt-panel-cuisines"
-        role="tabpanel"
-        aria-labelledby="contentmgmt-tab-cuisines"
+        labelledBy="contentmgmt-tab-cuisines"
         hidden={activeTab !== 'cuisines'}
         className="space-y-base"
       >
@@ -564,7 +562,7 @@ export default function ContentManagement() {
               Xóa <strong className="text-ink">{deleteCuisineTarget?.name}</strong>? Thao tác này chỉ thực hiện được khi chưa có quán nào sử dụng loại này.
             </p>
           </Modal>
-      </div>
+      </TabPanel>
     </div>
   );
 }

@@ -33,7 +33,7 @@ export default function StatCard({ label, value, delta, deltaTone = 'success', i
             <span
               className={clsx(
                 'text-caption font-medium',
-                deltaTone === 'success' ? 'text-success' : deltaTone === 'error' ? 'text-error' : 'text-body',
+                deltaTone === 'success' ? 'text-[#166534]' : deltaTone === 'error' ? 'text-error' : 'text-body',
               )}
             >
               {delta}
