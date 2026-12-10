@@ -54,11 +54,11 @@ test('Kiểm thử tích hợp các tác vụ Admin - Duyệt, Từ chối, Hủ
         order_code, customer_id, restaurant_id, delivery_address_id, delivery_address_snapshot,
         delivery_lat, delivery_lng, pickup_lat, pickup_lng, distance_km,
         subtotal, delivery_fee, discount_amount, total_amount,
-        driver_earning, merchant_earning, platform_fee,
+        merchant_earning, platform_fee,
         status, payment_method, estimated_delivery_at
       ) VALUES ('ORD-TEST-99', ?, ?, ?, '123 Đường Kiểm thử', 10.779, 106.699, 10.779, 106.699, 1.5,
         100000, 15000, 0, 115000,
-        12000, 80000, 23000,
+        80000, 23000,
         'placed', 'cod', NOW() + INTERVAL 30 MINUTE)`,
       [merchantId, restaurantId, addressId]
     );

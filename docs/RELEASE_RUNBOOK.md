@@ -86,6 +86,12 @@ npm run db:migrate:status
   ở thao tác thường lệ. (Nếu dòng của file trước runner bị xóa sau khi
   catch-up đã ghi, runner sẽ baseline lại file đó thay vì thực thi — nhưng
   sửa tay vẫn gây drift checksum và mất dấu vết vận hành.)
+- Trước khi áp migration contract xóa schema driver cũ
+  (`20261214_drop_legacy_driver_schema.sql`, Slice 9): chạy `npm run backup:db`,
+  `npm run verify:restore`, rồi `npm run db:preflight-driver-drop`; chỉ migrate
+  khi preflight thoát mã 0 (không còn dòng nào tham chiếu driver). Migration
+  tự kiểm tra lại điều kiện zero-row này và dừng thay vì xóa dữ liệu nếu còn
+  hàng driver; rollback của nó chỉ khôi phục schema, dữ liệu lấy từ backup.
 - File `*_rollback.sql` là script rollback thủ công, không được runner tự áp.
   Migration đối soát tài chính chỉ tác động `order_code LIKE 'DEMO-%'`;
   rollback nằm tại `database/migrations/20260831_reconcile_demo_finance_rollback.sql`.

@@ -176,7 +176,7 @@ Trang pháp lý (`/terms-of-service`, `/privacy-policy`): không chặn.
 | Bảng | Dùng cho |
 |------|----------|
 | `users` | Tài khoản, `password_hash`, `email_verified_at` (set khi đăng ký OTP xong) |
-| `user_roles` | Runtime dùng `customer`, `merchant`, `admin`; giá trị `driver` chỉ còn trong dữ liệu legacy |
+| `user_roles` | Runtime dùng `customer`, `merchant`, `admin` |
 | `customer_profiles` | Tạo khi đăng ký customer |
 | `registration_pending` | Form đăng ký chờ OTP (PK: `email`) |
 | `otp_codes` | Mã OTP (hash), `purpose`, `destination` = email |

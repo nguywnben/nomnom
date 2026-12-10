@@ -254,7 +254,6 @@ and [known limitations](./docs/KNOWN_LIMITATIONS.md) before the defense.
 ## Roadmap
 
 - Browser E2E and broader concurrency/load coverage
-- Post-defense contract migration for unused legacy driver schema
 - Production security, reliability, observability, and deployment hardening
 
 Detailed planning lives in [docs/planning](./docs/planning/) and [tasks](./tasks/).
