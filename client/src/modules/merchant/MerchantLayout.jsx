@@ -8,6 +8,7 @@ import Drawer from '../../components/Drawer.jsx';
 import Icon from '../../components/Icon.jsx';
 import Logo from '../../components/Logo.jsx';
 import Modal from '../../components/Modal.jsx';
+import SkipLink from '../../components/SkipLink.jsx';
 import Switch from '../../components/Switch.jsx';
 import { useApp } from '../../context/AppContext.jsx';
 import { fetchMerchantOrdersApi, fetchMerchantRestaurantApi, updateMerchantSettingsApi } from '../../lib/api.js';
@@ -181,6 +182,7 @@ export default function MerchantLayout() {
 
   return (
     <div className="flex min-h-screen bg-canvas-soft">
+      <SkipLink />
       {/* Desktop sidebar — persistent */}
       <DesktopSidebar
         currentMerchant={merchantIdentity}
@@ -295,7 +297,7 @@ export default function MerchantLayout() {
           </button>
         </div>
 
-        <main className="flex-1 overflow-y-auto p-base md:p-xl">
+        <main id="main-content" tabIndex={-1} className="flex-1 overflow-y-auto p-base md:p-xl focus:outline-none">
           <Outlet context={{ restaurantOpen, setRestaurantOpen, changeOpenStatus, restaurantProfile }} />
         </main>
       </div>

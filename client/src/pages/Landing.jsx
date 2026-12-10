@@ -7,6 +7,7 @@ import Icon from '../components/Icon.jsx';
 import Image from '../components/Image.jsx';
 import Logo from '../components/Logo.jsx';
 import Avatar from '../components/Avatar.jsx';
+import SkipLink from '../components/SkipLink.jsx';
 import { helpers } from '../data/mock.js';
 
 // ---------------------------------------------------------------------------
@@ -111,6 +112,7 @@ export default function Landing() {
 
   return (
     <div className="bg-canvas">
+      <SkipLink />
       {/* ---- Top bar ------------------------------------------------------ */}
       <header
         style={{ top: 'var(--demo-banner-height, 0px)' }}
@@ -173,6 +175,7 @@ export default function Landing() {
         </div>
       </header>
 
+      <main id="main-content" tabIndex={-1} className="focus:outline-none">
       {/* ---- HERO -------------------------------------------------------- */}
       <section className="relative isolate min-h-[560px] overflow-hidden md:min-h-[680px] lg:min-h-[720px]">
         <div
@@ -434,6 +437,8 @@ export default function Landing() {
           </Button>
         </div>
       </section>
+
+      </main>
 
       {/* ---- Footer ------------------------------------------------------ */}
       <footer id="lien-he" className="border-t border-hairline bg-canvas">

@@ -4,6 +4,7 @@ import clsx from 'clsx';
 
 import { useApp } from '../../context/AppContext.jsx';
 import { useGeolocationLocalityLabel } from '../../hooks/useGeolocationLocalityLabel.js';
+import SkipLink from '../../components/SkipLink.jsx';
 import TopNav from './TopNav.jsx';
 import MobileTopBar from './MobileTopBar.jsx';
 import MobileBottomNav from './MobileBottomNav.jsx';
@@ -62,6 +63,7 @@ export default function CustomerLayout() {
 
   return (
     <div className="flex min-h-screen flex-col bg-canvas overflow-x-clip">
+      <SkipLink />
       {/* Desktop top nav — hidden on mobile */}
       <TopNav />
 
@@ -69,8 +71,10 @@ export default function CustomerLayout() {
       {!isFocusedFlow && <MobileTopBar />}
 
       <main
+        id="main-content"
+        tabIndex={-1}
         className={clsx(
-          'flex-1 min-w-0',
+          'flex-1 min-w-0 focus:outline-none',
           // Add headroom on mobile so content doesn't sit under the fixed
           // bottom nav (16 + safe-area).
           !isFocusedFlow && 'pb-20 md:pb-0',

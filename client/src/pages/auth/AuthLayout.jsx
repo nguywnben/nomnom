@@ -1,5 +1,6 @@
 import { Link } from 'react-router-dom';
 import Logo from '../../components/Logo.jsx';
+import SkipLink from '../../components/SkipLink.jsx';
 import { helpers } from '../../data/mock.js';
 
 // ---------------------------------------------------------------------------
@@ -12,6 +13,7 @@ const SIDE_BG = helpers.unsplash('photo-1504674900247-0877df9cc836', 1400);
 export default function AuthLayout({ title, subtitle, children, footer }) {
   return (
     <div className="grid min-h-[100dvh] grid-cols-1 bg-canvas lg:grid-cols-[1fr_1.05fr]">
+      <SkipLink />
       {/* Form column */}
       <div className="flex min-h-[100dvh] flex-col">
         <header className="flex items-center justify-between px-base py-base md:px-xl">
@@ -23,7 +25,7 @@ export default function AuthLayout({ title, subtitle, children, footer }) {
           </Link>
         </header>
 
-        <main className="flex flex-1 items-center justify-center px-base pb-xl md:px-xl">
+        <main id="main-content" tabIndex={-1} className="flex flex-1 items-center justify-center px-base pb-xl md:px-xl focus:outline-none">
           <div className="w-full max-w-md">
             <div className="mb-lg">
               <h1 className="text-display-md text-ink md:text-display-lg">{title}</h1>

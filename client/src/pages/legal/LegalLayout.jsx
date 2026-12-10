@@ -1,6 +1,7 @@
 import { Link } from 'react-router-dom';
 import Icon from '../../components/Icon.jsx';
 import Logo from '../../components/Logo.jsx';
+import SkipLink from '../../components/SkipLink.jsx';
 
 export function LegalSection({ title, children }) {
   return (
@@ -21,6 +22,7 @@ export default function LegalLayout({
 }) {
   return (
     <div className="min-h-screen bg-canvas">
+      <SkipLink />
       <header className="sticky top-0 z-10 border-b border-hairline bg-canvas/95 backdrop-blur">
         <div className="container-page flex h-14 items-center justify-between gap-base">
           <Link
@@ -36,7 +38,7 @@ export default function LegalLayout({
         </div>
       </header>
 
-      <main className="container-page py-xxl md:py-section">
+      <main id="main-content" tabIndex={-1} className="container-page py-xxl md:py-section focus:outline-none">
         <p className="text-caption-uppercase text-body">{eyebrow}</p>
         <h1 className="mt-1 text-display-md text-ink md:text-display-lg">{title}</h1>
         {updatedAt ? (

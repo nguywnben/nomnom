@@ -1,12 +1,22 @@
-import { useRef } from 'react';
+import { useId, useRef } from 'react';
 import clsx from 'clsx';
 
 // Tabs với điều hướng bàn phím chuẩn WAI-ARIA:
 //   • Mũi tên ←/→ (hoặc ↑/↓) di chuyển focus và kích hoạt tab.
 //   • Home/End tới tab đầu/cuối.
 //   • Roving tabindex: chỉ tab đang chọn nằm trong luồng Tab.
-export default function Tabs({ items, value, onChange, className, size = 'sm' }) {
+//
+// Panel wiring: a tab only advertises `aria-controls` when its panel is
+// declared — either per item (`panelId`) or for the whole tablist via
+// `idPrefix`, which follows the `${idPrefix}-panel-${value}` convention
+// (render matching <TabPanel>s). Without a declared panel, no
+// `aria-controls` is emitted, so the reference can never dangle to a
+// missing element. Tab IDs are namespaced by `idPrefix` or a generated
+// `useId` prefix so pages with several tablists never duplicate IDs.
+export default function Tabs({ items, value, onChange, className, size = 'sm', idPrefix }) {
   const refs = useRef([]);
+  const generatedPrefix = useId().replace(/:/g, '');
+  const prefix = idPrefix ?? `tabs-${generatedPrefix}`;
   const isSm = size === 'sm';
 
   const moveFocus = (from, delta) => {
@@ -54,15 +64,16 @@ export default function Tabs({ items, value, onChange, className, size = 'sm' })
     >
       {items.map((it, index) => {
         const active = value === it.value;
+        const panelId = it.panelId ?? (idPrefix ? `${idPrefix}-panel-${it.value}` : undefined);
         return (
           <button
             key={it.value}
             ref={(el) => { refs.current[index] = el; }}
             type="button"
             role="tab"
-            id={`tab-${it.value}`}
+            id={`${prefix}-tab-${it.value}`}
             aria-selected={active}
-            aria-controls={`tabpanel-${it.value}`}
+            aria-controls={panelId}
             tabIndex={active ? 0 : -1}
             onClick={() => onChange?.(it.value)}
             onKeyDown={(e) => onKeyDown(e, index)}
@@ -76,6 +87,25 @@ export default function Tabs({ items, value, onChange, className, size = 'sm' })
           </button>
         );
       })}
+    </div>
+  );
+}
+
+// Matching panel for a tab declared with `idPrefix` (or an explicit
+// `panelId`). Render every panel and toggle `hidden` instead of
+// unmounting inactive panels, so `aria-controls` always resolves.
+// `labelledBy` is the tab id: `${idPrefix}-tab-${value}`.
+export function TabPanel({ id, labelledBy, hidden = false, className, children }) {
+  return (
+    <div
+      id={id}
+      role="tabpanel"
+      aria-labelledby={labelledBy}
+      hidden={hidden}
+      tabIndex={0}
+      className={className}
+    >
+      {children}
     </div>
   );
 }

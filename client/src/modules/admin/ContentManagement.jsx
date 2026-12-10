@@ -282,6 +282,7 @@ export default function ContentManagement() {
 
       {/* Main Tabs */}
       <Tabs
+        idPrefix="contentmgmt"
         size="sm"
         className="w-fit max-w-full"
         items={[
@@ -293,13 +294,13 @@ export default function ContentManagement() {
       />
 
       {/* TAB 1: BỐ CỤC TRANG CHỦ */}
-      {activeTab === 'home' && (
-        <div
-          id="tabpanel-home"
-          role="tabpanel"
-          aria-labelledby="tab-home"
-          className="space-y-base"
-        >
+      <div
+        id="contentmgmt-panel-home"
+        role="tabpanel"
+        aria-labelledby="contentmgmt-tab-home"
+        hidden={activeTab !== 'home'}
+        className="space-y-base"
+      >
           {homeLoading || !homeConfig ? (
             <div className="py-section text-center text-body-sm text-body">
               Đang tải cấu hình trang chủ...
@@ -380,17 +381,16 @@ export default function ContentManagement() {
               </Card>
             </>
           )}
-        </div>
-      )}
+      </div>
 
       {/* TAB 2: LOẠI HÌNH ẨM THỰC */}
-      {activeTab === 'cuisines' && (
-        <div
-          id="tabpanel-cuisines"
-          role="tabpanel"
-          aria-labelledby="tab-cuisines"
-          className="space-y-base"
-        >
+      <div
+        id="contentmgmt-panel-cuisines"
+        role="tabpanel"
+        aria-labelledby="contentmgmt-tab-cuisines"
+        hidden={activeTab !== 'cuisines'}
+        className="space-y-base"
+      >
           {/* Toolbar */}
           <div className="flex flex-col gap-sm sm:flex-row sm:items-center sm:justify-between">
             <div className="relative w-full sm:w-72 shrink-0 h-9">
@@ -564,8 +564,7 @@ export default function ContentManagement() {
               Xóa <strong className="text-ink">{deleteCuisineTarget?.name}</strong>? Thao tác này chỉ thực hiện được khi chưa có quán nào sử dụng loại này.
             </p>
           </Modal>
-        </div>
-      )}
+      </div>
     </div>
   );
 }
