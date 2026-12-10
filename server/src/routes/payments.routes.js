@@ -202,7 +202,9 @@ router.post('/vnpay', requireAuth, ensureCustomer, createVnpayPayment);
 router.post('/vnpay/create', requireAuth, ensureCustomer, createVnpayPayment);
 
 async function processPaymentSuccess(connection, payment, params) {
-  const nextOrderStatus = payment.order_status === 'pending_payment'
+  const latePayment = payment.order_status === 'expired' || payment.order_status === 'cancelled';
+  const nextOrderStatus = !latePayment
+    && (payment.order_status === 'pending_payment' || payment.order_status === 'payment_failed')
     ? 'placed'
     : payment.order_status;
 
@@ -210,6 +212,51 @@ async function processPaymentSuccess(connection, payment, params) {
     "UPDATE payments SET status = 'succeeded', gateway_txn_id = ?, paid_at = NOW(), raw_response = ? WHERE id = ?",
     [params.vnp_TransactionNo || null, JSON.stringify(params), payment.id],
   );
+
+  if (latePayment) {
+    // Money was captured after the order expired/was cancelled. Record the
+    // payment truthfully, keep the order state, and flag Admin for refund —
+    // never resurrect the order or silently drop the money.
+    await connection.query(
+      "UPDATE orders SET payment_status = 'paid' WHERE id = ?",
+      [payment.order_id],
+    );
+    await connection.query(
+      "INSERT INTO order_status_logs (order_id, from_status, to_status, changed_by_role, note) VALUES (?, ?, ?, 'system', 'late_payment_requires_refund: VNPay payment confirmed after order reached a terminal state')",
+      [payment.order_id, payment.order_status, payment.order_status],
+    );
+    const [admins] = await connection.query(
+      `SELECT id FROM (
+         SELECT user_id AS id FROM user_roles WHERE role = 'admin'
+         UNION
+         SELECT id FROM users WHERE primary_role = 'admin'
+       ) admin_users`,
+    );
+    for (const admin of admins) {
+      await connection.query(
+        "INSERT INTO notifications (user_id, type, title, body, link_url) VALUES (?, 'late_payment_requires_refund', ?, ?, '/admin/orders')",
+        [
+          admin.id,
+          'Thanh toán muộn cần hoàn tiền',
+          `Đơn ${payment.order_code} ở trạng thái "${payment.order_status}" nhưng VNPay xác nhận đã thanh toán ${Number(payment.amount).toLocaleString('vi-VN')}đ. Vui lòng hoàn tiền cho khách hàng.`,
+        ],
+      );
+      await connection.query(
+        "INSERT INTO audit_logs (admin_id, action, target_type, target_id, metadata) VALUES (?, 'late_payment_requires_refund', 'order', ?, ?)",
+        [
+          admin.id,
+          String(payment.order_id),
+          JSON.stringify({
+            maDonHang: payment.order_code,
+            trangThaiDon: payment.order_status,
+            soTien: Number(payment.amount),
+            maGiaoDichVnpay: params.vnp_TransactionNo || null,
+          }),
+        ],
+      );
+    }
+    return { latePayment: true };
+  }
 
   await connection.query(
     "UPDATE orders SET payment_status = 'paid', status = ? WHERE id = ?",
@@ -254,6 +301,7 @@ async function processPaymentSuccess(connection, payment, params) {
       ],
     );
   }
+  return { latePayment: false };
 }
 
 async function processPaymentFailure(connection, payment, params) {
@@ -262,7 +310,9 @@ async function processPaymentFailure(connection, payment, params) {
     ['VNPay response ' + String(params.vnp_ResponseCode || 'unknown'), JSON.stringify(params), payment.id],
   );
 
-  if (payment.order_payment_status !== 'paid') {
+  const retriable = payment.order_status === 'pending_payment'
+    || payment.order_status === 'payment_failed';
+  if (payment.order_payment_status !== 'paid' && retriable) {
     await connection.query(
       "UPDATE orders SET payment_status = 'failed', status = 'payment_failed' WHERE id = ?",
       [payment.order_id],
@@ -335,8 +385,9 @@ async function returnHandler(req, res, next) {
       && req.query.vnp_TransactionStatus === '00';
 
     if (gatewaySuccess) {
+      let latePayment = false;
       if (payment.status !== 'succeeded') {
-        await processPaymentSuccess(connection, payment, req.query);
+        ({ latePayment } = await processPaymentSuccess(connection, payment, req.query));
       }
       await connection.commit();
       return res.json({
@@ -344,6 +395,7 @@ async function returnHandler(req, res, next) {
         orderCode: payment.order_code,
         paymentStatus: 'succeeded',
         reason: null,
+        ...(latePayment ? { latePayment: true, requiresRefund: true } : {}),
       });
     } else {
       if (payment.status !== 'failed' && payment.status !== 'succeeded') {

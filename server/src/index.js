@@ -609,13 +609,25 @@ async function ensureUploadOwnershipSchema() {
 async function ensureDeliveryNotificationType() {
   const [columns] = await pool.query("SHOW COLUMNS FROM notifications LIKE 'type'");
   const type = String(columns[0]?.Type ?? '');
-  if (!type.includes("'order_delivering'")) {
+  if (!type.includes("'order_delivering'") || !type.includes("'late_payment_requires_refund'")) {
     await pool.query(`ALTER TABLE notifications MODIFY COLUMN type ENUM(
       'order_placed', 'order_accepted', 'order_ready', 'order_picked_up', 'order_delivering',
       'order_delivered', 'order_cancelled', 'payment_succeeded', 'payment_failed',
-      'payout_status', 'kyc_status', 'system'
+      'payout_status', 'kyc_status', 'system', 'late_payment_requires_refund'
     ) NOT NULL`);
-    console.log('[DB] Bổ sung loại thông báo order_delivering');
+    console.log('[DB] Bổ sung loại thông báo order_delivering / late_payment_requires_refund');
+  }
+}
+
+async function ensureWalletTxReferenceUnique() {
+  const [rows] = await pool.query(
+    "SHOW INDEX FROM wallet_transactions WHERE Key_name = 'uq_wallet_tx_reference'",
+  );
+  if (!rows.length) {
+    console.log('[DB] Thêm unique key uq_wallet_tx_reference cho wallet_transactions');
+    await pool.query(
+      'ALTER TABLE wallet_transactions ADD UNIQUE KEY uq_wallet_tx_reference (wallet_id, reference_type, reference_id, tx_type)',
+    );
   }
 }
 
@@ -678,6 +690,7 @@ async function start() {
     await ensureCheckoutIdempotencySchema();
     await ensureUploadOwnershipSchema();
     await ensureDeliveryNotificationType();
+    await ensureWalletTxReferenceUnique();
     await ensureSuspensionColumn();
     await ensureSuspensionReasonColumn();
     await ensureVoucherSchema();
