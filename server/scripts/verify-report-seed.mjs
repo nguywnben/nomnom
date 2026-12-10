@@ -67,18 +67,8 @@ try {
   await connection.query(sql);
 
   const tableCount = await scalar("SELECT COUNT(*) FROM information_schema.tables WHERE table_schema = DATABASE() AND table_type = 'BASE TABLE'");
-  requireCondition(tableCount === 38, `Schema phải có 38 bảng, thực tế có ${tableCount}.`);
+  requireCondition(tableCount === 36, `Schema phải có 36 bảng, thực tế có ${tableCount}.`);
   requireCondition(await scalar("SELECT COUNT(*) FROM information_schema.tables WHERE table_schema = DATABASE() AND table_name = 'customer_dismissed_vouchers'") === 1, 'Thiếu bảng customer_dismissed_vouchers.');
-
-  const driverRows = {
-    users: await scalar("SELECT COUNT(*) FROM users WHERE primary_role = 'driver'"),
-    roles: await scalar("SELECT COUNT(*) FROM user_roles WHERE role = 'driver'"),
-    profiles: await scalar('SELECT COUNT(*) FROM driver_profiles'),
-    assignments: await scalar('SELECT COUNT(*) FROM driver_assignments'),
-    wallets: await scalar("SELECT COUNT(*) FROM wallets WHERE owner_type = 'driver'"),
-    statusLogs: await scalar("SELECT COUNT(*) FROM order_status_logs WHERE changed_by_role = 'driver'"),
-  };
-  requireCondition(Object.values(driverRows).every((count) => count === 0), `Còn dữ liệu tài xế: ${JSON.stringify(driverRows)}.`);
 
   const unsafeSessionRows = await scalar('SELECT (SELECT COUNT(*) FROM refresh_tokens) + (SELECT COUNT(*) FROM otp_codes) + (SELECT COUNT(*) FROM registration_pending)');
   requireCondition(unsafeSessionRows === 0, `Seed còn ${unsafeSessionRows} phiên/OTP/đăng ký tạm.`);
@@ -89,9 +79,9 @@ try {
       + (SELECT COUNT(*) FROM orders WHERE order_code LIKE 'DEMO-%')
       + (SELECT COUNT(*) FROM payments WHERE COALESCE(gateway_reference, '') LIKE 'DEMO-%')
       + (SELECT COUNT(*) FROM restaurants WHERE COALESCE(slug, '') LIKE '%demo%' OR COALESCE(business_license_url, '') LIKE '%placehold.co%' OR COALESCE(food_safety_cert_url, '') LIKE '%placehold.co%')
-      + (SELECT COUNT(*) FROM notifications WHERE CONCAT(title, ' ', body, ' ', COALESCE(link_url, '')) REGEXP 'tài xế|driver|DEMO')
+      + (SELECT COUNT(*) FROM notifications WHERE CONCAT(title, ' ', body, ' ', COALESCE(link_url, '')) REGEXP 'tài xế|DEMO')
       + (SELECT COUNT(*) FROM wallet_transactions WHERE COALESCE(description, '') REGEXP 'tài xế|tiền chuyến|thu hộ')
-      + (SELECT COUNT(*) FROM order_status_logs WHERE CONCAT(COALESCE(note, ''), ' ', changed_by_role) REGEXP 'tài xế|driver|DEMO|minh họa')
+      + (SELECT COUNT(*) FROM order_status_logs WHERE CONCAT(COALESCE(note, ''), ' ', changed_by_role) REGEXP 'tài xế|DEMO|minh họa')
   `);
   requireCondition(visibleSeedMarkers === 0, `Còn ${visibleSeedMarkers} dấu vết test/demo/tài xế hiển thị.`);
 
@@ -139,9 +129,7 @@ try {
     FROM orders o
     JOIN restaurants r ON r.id = o.restaurant_id
     LEFT JOIN vouchers v ON v.id = o.voucher_id
-    WHERE o.driver_id IS NOT NULL
-       OR o.driver_earning <> 0
-       OR o.merchant_earning <>
+    WHERE o.merchant_earning <>
           (CASE WHEN v.restaurant_id IS NOT NULL THEN GREATEST(0, o.subtotal - o.discount_amount) ELSE o.subtotal END)
           - FLOOR((CASE WHEN v.restaurant_id IS NOT NULL THEN GREATEST(0, o.subtotal - o.discount_amount) ELSE o.subtotal END) * r.commission_rate / 100)
        OR o.platform_fee <>

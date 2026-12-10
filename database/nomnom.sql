@@ -237,63 +237,6 @@ CREATE TABLE `customer_saved_vouchers` (
   CONSTRAINT `fk_saved_vouchers_voucher` FOREIGN KEY (`voucher_id`) REFERENCES `vouchers` (`id`) ON DELETE CASCADE
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
-DROP TABLE IF EXISTS `driver_assignments`;
-CREATE TABLE `driver_assignments` (
-  `id` bigint unsigned NOT NULL AUTO_INCREMENT,
-  `order_id` bigint unsigned NOT NULL,
-  `driver_id` bigint unsigned NOT NULL,
-  `assigned_at` datetime NOT NULL DEFAULT CURRENT_TIMESTAMP,
-  `arrived_pickup_at` datetime DEFAULT NULL,
-  `picked_up_at` datetime DEFAULT NULL,
-  `arrived_dropoff_at` datetime DEFAULT NULL,
-  `delivered_at` datetime DEFAULT NULL,
-  `status` enum('assigned','en_route_pickup','at_pickup','picked_up','en_route_dropoff','at_dropoff','delivered','cancelled') CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci NOT NULL DEFAULT 'assigned',
-  `distance_km` decimal(6,2) NOT NULL DEFAULT '0.00',
-  `earning_amount` bigint unsigned NOT NULL DEFAULT '0',
-  `proof_photo_url` varchar(500) CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci DEFAULT NULL,
-  `created_at` datetime NOT NULL DEFAULT CURRENT_TIMESTAMP,
-  `updated_at` datetime NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
-  PRIMARY KEY (`id`),
-  UNIQUE KEY `order_id` (`order_id`),
-  KEY `idx_da_driver` (`driver_id`,`status`),
-  CONSTRAINT `fk_da_driver` FOREIGN KEY (`driver_id`) REFERENCES `users` (`id`) ON DELETE RESTRICT,
-  CONSTRAINT `fk_da_order` FOREIGN KEY (`order_id`) REFERENCES `orders` (`id`) ON DELETE CASCADE
-) ENGINE=InnoDB AUTO_INCREMENT=100 DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
-
-DROP TABLE IF EXISTS `driver_profiles`;
-CREATE TABLE `driver_profiles` (
-  `user_id` bigint unsigned NOT NULL,
-  `national_id` varchar(20) CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci DEFAULT NULL,
-  `driver_license_no` varchar(40) CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci DEFAULT NULL,
-  `vehicle_type` enum('motorbike','bicycle','car') CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci NOT NULL DEFAULT 'motorbike',
-  `vehicle_model` varchar(120) CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci DEFAULT NULL,
-  `license_plate` varchar(20) CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci DEFAULT NULL,
-  `id_card_url` varchar(500) CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci DEFAULT NULL,
-  `driver_license_url` varchar(500) CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci DEFAULT NULL,
-  `portrait_url` varchar(500) CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci DEFAULT NULL,
-  `bank_account_no` varchar(40) CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci DEFAULT NULL,
-  `bank_name` varchar(120) CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci DEFAULT NULL,
-  `bank_account_holder` varchar(120) CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci DEFAULT NULL,
-  `rating_avg` decimal(3,2) NOT NULL DEFAULT '0.00',
-  `total_trips` int unsigned NOT NULL DEFAULT '0',
-  `approval_status` enum('pending','approved','rejected','suspended') CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci NOT NULL DEFAULT 'pending',
-  `approved_at` datetime DEFAULT NULL,
-  `approved_by_admin_id` bigint unsigned DEFAULT NULL,
-  `is_online` tinyint(1) NOT NULL DEFAULT '0',
-  `current_lat` decimal(10,7) DEFAULT NULL,
-  `current_lng` decimal(10,7) DEFAULT NULL,
-  `last_location_at` datetime DEFAULT NULL,
-  `created_at` datetime NOT NULL DEFAULT CURRENT_TIMESTAMP,
-  `updated_at` datetime NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
-  PRIMARY KEY (`user_id`),
-  UNIQUE KEY `national_id` (`national_id`),
-  KEY `idx_drv_online` (`is_online`),
-  KEY `idx_drv_status` (`approval_status`),
-  KEY `fk_drv_approver` (`approved_by_admin_id`),
-  CONSTRAINT `fk_drv_approver` FOREIGN KEY (`approved_by_admin_id`) REFERENCES `users` (`id`) ON DELETE SET NULL,
-  CONSTRAINT `fk_drv_user` FOREIGN KEY (`user_id`) REFERENCES `users` (`id`) ON DELETE CASCADE
-) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
-
 DROP TABLE IF EXISTS `home_page_settings`;
 CREATE TABLE `home_page_settings` (
   `id` tinyint unsigned NOT NULL,
@@ -575,7 +518,7 @@ CREATE TABLE `order_status_logs` (
   `order_id` bigint unsigned NOT NULL,
   `from_status` varchar(40) CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci DEFAULT NULL,
   `to_status` varchar(40) CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci NOT NULL,
-  `changed_by_role` enum('customer','merchant','driver','admin','system') CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci NOT NULL,
+  `changed_by_role` enum('customer','merchant','admin','system') CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci NOT NULL,
   `changed_by_user_id` bigint unsigned DEFAULT NULL,
   `note` varchar(500) CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci DEFAULT NULL,
   `created_at` datetime NOT NULL DEFAULT CURRENT_TIMESTAMP,
@@ -592,7 +535,6 @@ CREATE TABLE `orders` (
   `customer_id` bigint unsigned NOT NULL,
   `restaurant_id` bigint unsigned NOT NULL,
   `voucher_id` bigint unsigned DEFAULT NULL,
-  `driver_id` bigint unsigned DEFAULT NULL,
   `delivery_address_id` bigint unsigned DEFAULT NULL,
   `delivery_address_snapshot` varchar(500) CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci NOT NULL,
   `delivery_lat` decimal(10,7) NOT NULL,
@@ -605,7 +547,6 @@ CREATE TABLE `orders` (
   `discount_amount` bigint unsigned NOT NULL DEFAULT '0',
   `voucher_code_snapshot` varchar(40) CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci DEFAULT NULL,
   `total_amount` bigint unsigned NOT NULL,
-  `driver_earning` bigint unsigned NOT NULL DEFAULT '0',
   `merchant_earning` bigint unsigned NOT NULL DEFAULT '0',
   `platform_fee` bigint unsigned NOT NULL DEFAULT '0',
   `status` enum('pending_payment','payment_failed','placed','accepted','preparing','ready_for_pickup','picked_up','delivering','delivered','cancelled','failed','expired') CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci NOT NULL DEFAULT 'pending_payment',
@@ -620,7 +561,7 @@ CREATE TABLE `orders` (
   `delivering_at` datetime DEFAULT NULL,
   `delivered_at` datetime DEFAULT NULL,
   `cancelled_at` datetime DEFAULT NULL,
-  `cancelled_by_role` enum('customer','merchant','driver','admin','system') CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci DEFAULT NULL,
+  `cancelled_by_role` enum('customer','merchant','admin','system') CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci DEFAULT NULL,
   `cancel_reason` varchar(500) CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci DEFAULT NULL,
   `created_at` datetime NOT NULL DEFAULT CURRENT_TIMESTAMP,
   `updated_at` datetime NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
@@ -628,44 +569,42 @@ CREATE TABLE `orders` (
   UNIQUE KEY `order_code` (`order_code`),
   KEY `idx_ord_customer` (`customer_id`,`placed_at`),
   KEY `idx_ord_rest` (`restaurant_id`,`status`),
-  KEY `idx_ord_driver` (`driver_id`,`status`),
   KEY `idx_ord_status` (`status`),
   KEY `fk_ord_address` (`delivery_address_id`),
   KEY `idx_orders_voucher` (`voucher_id`),
   CONSTRAINT `fk_ord_address` FOREIGN KEY (`delivery_address_id`) REFERENCES `customer_addresses` (`id`) ON DELETE SET NULL,
   CONSTRAINT `fk_ord_customer` FOREIGN KEY (`customer_id`) REFERENCES `users` (`id`) ON DELETE RESTRICT,
-  CONSTRAINT `fk_ord_driver` FOREIGN KEY (`driver_id`) REFERENCES `users` (`id`) ON DELETE SET NULL,
   CONSTRAINT `fk_ord_rest` FOREIGN KEY (`restaurant_id`) REFERENCES `restaurants` (`id`) ON DELETE RESTRICT,
   CONSTRAINT `fk_orders_voucher` FOREIGN KEY (`voucher_id`) REFERENCES `vouchers` (`id`) ON DELETE SET NULL
 ) ENGINE=InnoDB AUTO_INCREMENT=2017 DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
-INSERT INTO `orders` (`id`, `order_code`, `customer_id`, `restaurant_id`, `voucher_id`, `driver_id`, `delivery_address_id`, `delivery_address_snapshot`, `delivery_lat`, `delivery_lng`, `pickup_lat`, `pickup_lng`, `distance_km`, `subtotal`, `delivery_fee`, `discount_amount`, `voucher_code_snapshot`, `total_amount`, `driver_earning`, `merchant_earning`, `platform_fee`, `status`, `payment_status`, `payment_method`, `customer_note`, `estimated_delivery_at`, `placed_at`, `accepted_at`, `ready_at`, `picked_up_at`, `delivered_at`, `cancelled_at`, `cancelled_by_role`, `cancel_reason`, `created_at`, `updated_at`) VALUES
-(1, 'NNM-260805-0001', 2, 5, NULL, NULL, 1, '12 Nguyễn Việt Hồng, Phường An Phú, Quận Ninh Kiều, TP. Cần Thơ', '10.0302000', '105.7791000', '10.0250000', '105.7650000', '3.40', 588000, 62000, 0, NULL, 650000, 0, 499800, 150200, 'delivered', 'paid', 'vnpay', NULL, NULL, '2026-08-05 11:20:00.000', '2026-08-05 11:23:00.000', '2026-08-05 11:38:00.000', '2026-08-05 11:42:00.000', '2026-08-05 11:55:00.000', NULL, NULL, NULL, '2026-08-05 11:20:00.000', '2026-08-31 18:38:29.000'),
-(2, 'NNM-260808-0002', 2, 2, NULL, NULL, 1, '12 Nguyễn Việt Hồng, Phường An Phú, Quận Ninh Kiều, TP. Cần Thơ', '10.0302000', '105.7791000', '10.0220000', '105.7620000', '1.80', 689000, 50000, 89000, NULL, 650000, 0, 585650, 153350, 'delivered', 'paid', 'vnpay', NULL, NULL, '2026-08-08 18:10:00.000', '2026-08-08 18:13:00.000', '2026-08-08 18:28:00.000', '2026-08-08 18:32:00.000', '2026-08-08 18:45:00.000', NULL, NULL, NULL, '2026-08-08 18:10:00.000', '2026-08-31 18:38:29.000'),
-(3, 'NNM-260830-0003', 2, 1, NULL, NULL, 1, '12 Nguyễn Việt Hồng, Phường An Phú, Quận Ninh Kiều, TP. Cần Thơ', '10.0302000', '105.7791000', '10.0210000', '105.7610000', '0.50', 638000, 62000, 0, NULL, 700000, 0, 542300, 157700, 'payment_failed', 'failed', 'vnpay', 'Làm ơn không lấy húng quế', NULL, '2026-08-30 09:00:00.000', NULL, NULL, NULL, NULL, NULL, NULL, 'Giao dịch VNPay không được ngân hàng chấp thuận.', '2026-08-30 09:00:00.000', '2026-08-31 18:38:29.000'),
-(4, 'NNM-260830-0004', 15, 1, NULL, NULL, 3, '24 Mậu Thân, Phường An Hòa, Quận Ninh Kiều, TP. Cần Thơ', '10.0376000', '105.7698000', '10.0210000', '105.7610000', '1.20', 800000, 62000, 0, NULL, 862000, 0, 680000, 182000, 'cancelled', 'refunded', 'vnpay', NULL, NULL, '2026-08-30 14:00:00.000', NULL, NULL, NULL, NULL, '2026-08-30 14:06:00.000', 'customer', 'Khách hàng thay đổi kế hoạch trước khi quán xác nhận.', '2026-08-30 14:00:00.000', '2026-08-31 18:38:29.000'),
-(5, 'NNM-260831-0005', 16, 1, NULL, NULL, 4, '65 Trần Hưng Đạo, Phường An Nghiệp, Quận Ninh Kiều, TP. Cần Thơ', '10.0401000', '105.7821000', '10.0210000', '105.7610000', '2.80', 776000, 62000, 0, NULL, 838000, 0, 659600, 178400, 'expired', 'unpaid', 'cod', 'Thêm dầu ớt', NULL, '2026-08-31 09:00:00.000', NULL, NULL, NULL, NULL, NULL, NULL, 'Đơn hết thời gian chờ nhà hàng xác nhận.', '2026-08-31 09:00:00.000', '2026-08-31 18:38:29.000'),
-(6, 'NNM-260901-0006', 17, 1, NULL, NULL, 5, '18 Nguyễn Văn Cừ, Phường An Khánh, Quận Ninh Kiều, TP. Cần Thơ', '10.0297000', '105.7589000', '10.0210000', '105.7610000', '3.30', 526000, 62000, 0, NULL, 588000, 0, 447100, 140900, 'placed', 'unpaid', 'cod', NULL, '2026-09-01 19:35:00.000', '2026-09-01 19:00:00.000', NULL, NULL, NULL, NULL, NULL, NULL, NULL, '2026-09-01 19:00:00.000', '2026-08-31 18:38:29.000'),
-(7, 'NNM-260812-0007', 18, 1, NULL, NULL, 6, '102 Cách Mạng Tháng Tám, Phường Cái Khế, Quận Ninh Kiều, TP. Cần Thơ', '10.0511000', '105.7859000', '10.0210000', '105.7610000', '2.10', 400000, 62000, 0, NULL, 462000, 0, 340000, 122000, 'delivered', 'paid', 'cod', NULL, NULL, '2026-08-12 12:15:00.000', '2026-08-12 12:18:00.000', '2026-08-12 12:33:00.000', '2026-08-12 12:37:00.000', '2026-08-12 12:50:00.000', NULL, NULL, NULL, '2026-08-12 12:15:00.000', '2026-08-31 18:38:29.000'),
-(8, 'NNM-260815-0008', 19, 1, NULL, NULL, 7, '33 Lý Tự Trọng, Phường An Cư, Quận Ninh Kiều, TP. Cần Thơ', '10.0341000', '105.7810000', '10.0210000', '105.7610000', '1.40', 1014000, 62000, 0, NULL, 1076000, 0, 861900, 214100, 'delivered', 'paid', 'vnpay', 'Không gluten — đế không gluten', NULL, '2026-08-15 18:20:00.000', '2026-08-15 18:23:00.000', '2026-08-15 18:38:00.000', '2026-08-15 18:42:00.000', '2026-08-15 18:55:00.000', NULL, NULL, NULL, '2026-08-15 18:20:00.000', '2026-08-31 18:38:29.000'),
-(9, 'NNM-260818-0009', 20, 1, NULL, NULL, 8, '77 Nguyễn Trãi, Phường Cái Khế, Quận Ninh Kiều, TP. Cần Thơ', '10.0485000', '105.7846000', '10.0210000', '105.7610000', '5.40', 438000, 62000, 0, NULL, 500000, 0, 372300, 127700, 'delivered', 'paid', 'vnpay', NULL, NULL, '2026-08-18 11:40:00.000', '2026-08-18 11:43:00.000', '2026-08-18 11:58:00.000', '2026-08-18 12:02:00.000', '2026-08-18 12:15:00.000', NULL, NULL, NULL, '2026-08-18 11:40:00.000', '2026-08-31 18:38:29.000'),
-(10, 'NNM-260820-0010', 21, 1, NULL, NULL, 9, '46 Hòa Bình, Phường Tân An, Quận Ninh Kiều, TP. Cần Thơ', '10.0320000', '105.7871000', '10.0210000', '105.7610000', '6.80', 338000, 62000, 0, NULL, 400000, 0, 287300, 112700, 'delivered', 'paid', 'vnpay', 'Giao chậm một chút cũng được', NULL, '2026-08-20 12:05:00.000', '2026-08-20 12:08:00.000', '2026-08-20 12:23:00.000', '2026-08-20 12:27:00.000', '2026-08-20 12:40:00.000', NULL, NULL, NULL, '2026-08-20 12:05:00.000', '2026-08-31 18:38:29.000'),
-(11, 'NNM-260822-0011', 22, 1, NULL, NULL, 10, '91 Trần Văn Khéo, Phường Cái Khế, Quận Ninh Kiều, TP. Cần Thơ', '10.0457000', '105.7836000', '10.0210000', '105.7610000', '3.10', 300000, 62000, 0, NULL, 362000, 0, 255000, 107000, 'delivered', 'paid', 'cod', NULL, NULL, '2026-08-22 18:30:00.000', '2026-08-22 18:33:00.000', '2026-08-22 18:48:00.000', '2026-08-22 18:52:00.000', '2026-08-22 19:05:00.000', NULL, NULL, NULL, '2026-08-22 18:30:00.000', '2026-08-31 18:38:29.000'),
-(2001, 'NNM-260824-2001', 2, 2, NULL, NULL, 1, '12 Nguyễn Việt Hồng, Phường An Phú, Quận Ninh Kiều, TP. Cần Thơ', '10.0302000', '105.7791000', '10.0220000', '105.7620000', '2.80', 134000, 18000, 0, NULL, 152000, 0, 113900, 38100, 'delivered', 'paid', 'cod', 'Ít tương ớt', NULL, '2026-08-24 11:30:00.000', '2026-08-24 11:33:00.000', '2026-08-24 11:48:00.000', '2026-08-24 11:52:00.000', '2026-08-24 12:05:00.000', NULL, NULL, NULL, '2026-08-24 11:30:00.000', '2026-08-31 18:38:29.000'),
-(2002, 'NNM-260825-2002', 15, 3, NULL, NULL, 3, '24 Mậu Thân, Phường An Hòa, Quận Ninh Kiều, TP. Cần Thơ', '10.0376000', '105.7698000', '10.0230000', '105.7630000', '3.40', 284000, 22000, 0, NULL, 306000, 0, 232880, 73120, 'delivered', 'paid', 'vnpay', NULL, NULL, '2026-08-25 18:00:00.000', '2026-08-25 18:03:00.000', '2026-08-25 18:18:00.000', '2026-08-25 18:22:00.000', '2026-08-25 18:35:00.000', NULL, NULL, NULL, '2026-08-25 18:00:00.000', '2026-08-31 18:38:29.000'),
-(2003, 'NNM-260826-2003', 16, 5, NULL, NULL, 4, '65 Trần Hưng Đạo, Phường An Nghiệp, Quận Ninh Kiều, TP. Cần Thơ', '10.0401000', '105.7821000', '10.0250000', '105.7650000', '4.10', 178000, 25000, 0, NULL, 203000, 0, 151300, 51700, 'delivered', 'paid', 'cod', 'Không lấy đũa', NULL, '2026-08-26 11:00:00.000', '2026-08-26 11:03:00.000', '2026-08-26 11:18:00.000', '2026-08-26 11:22:00.000', '2026-08-26 11:35:00.000', NULL, NULL, NULL, '2026-08-26 11:00:00.000', '2026-08-31 18:38:29.000'),
-(2004, 'NNM-260827-2004', 17, 7, NULL, NULL, 5, '18 Nguyễn Văn Cừ, Phường An Khánh, Quận Ninh Kiều, TP. Cần Thơ', '10.0297000', '105.7589000', '10.0270000', '105.7670000', '2.20', 94000, 16000, 0, NULL, 110000, 0, 82720, 27280, 'delivered', 'paid', 'vnpay', NULL, NULL, '2026-08-27 08:00:00.000', '2026-08-27 08:03:00.000', '2026-08-27 08:18:00.000', '2026-08-27 08:22:00.000', '2026-08-27 08:35:00.000', NULL, NULL, NULL, '2026-08-27 08:00:00.000', '2026-08-31 18:38:29.000'),
-(2005, 'NNM-260828-2005', 18, 108, NULL, NULL, 6, '102 Cách Mạng Tháng Tám, Phường Cái Khế, Quận Ninh Kiều, TP. Cần Thơ', '10.0511000', '105.7859000', '10.0280000', '105.7680000', '3.00', 118000, 19000, 0, NULL, 137000, 0, 100300, 36700, 'delivered', 'paid', 'cod', 'Giao tại lễ tân', NULL, '2026-08-28 11:00:00.000', '2026-08-28 11:03:00.000', '2026-08-28 11:18:00.000', '2026-08-28 11:22:00.000', '2026-08-28 11:35:00.000', NULL, NULL, NULL, '2026-08-28 11:00:00.000', '2026-08-31 18:38:29.000'),
-(2006, 'NNM-260828-2006', 19, 109, NULL, NULL, 7, '33 Lý Tự Trọng, Phường An Cư, Quận Ninh Kiều, TP. Cần Thơ', '10.0341000', '105.7810000', '10.0290000', '105.7690000', '1.90', 72000, 15000, 0, NULL, 87000, 0, 63360, 23640, 'delivered', 'paid', 'vnpay', 'Ít đá', NULL, '2026-08-28 18:00:00.000', '2026-08-28 18:03:00.000', '2026-08-28 18:18:00.000', '2026-08-28 18:22:00.000', '2026-08-28 18:35:00.000', NULL, NULL, NULL, '2026-08-28 18:00:00.000', '2026-08-31 18:38:29.000'),
-(2007, 'NNM-260829-2007', 20, 110, NULL, NULL, 8, '77 Nguyễn Trãi, Phường Cái Khế, Quận Ninh Kiều, TP. Cần Thơ', '10.0485000', '105.7846000', '10.0300000', '105.7700000', '2.50', 90000, 17000, 0, NULL, 107000, 0, 79200, 27800, 'delivered', 'paid', 'cod', 'Không cay', NULL, '2026-08-29 10:00:00.000', '2026-08-29 10:03:00.000', '2026-08-29 10:18:00.000', '2026-08-29 10:22:00.000', '2026-08-29 10:35:00.000', NULL, NULL, NULL, '2026-08-29 10:00:00.000', '2026-08-31 18:38:29.000'),
-(2008, 'NNM-260829-2008', 21, 115, NULL, NULL, 9, '46 Hòa Bình, Phường Tân An, Quận Ninh Kiều, TP. Cần Thơ', '10.0320000', '105.7871000', '10.0350000', '105.7750000', '3.70', 108000, 23000, 0, NULL, 131000, 0, 91800, 39200, 'delivered', 'paid', 'vnpay', NULL, NULL, '2026-08-29 19:00:00.000', '2026-08-29 19:03:00.000', '2026-08-29 19:18:00.000', '2026-08-29 19:22:00.000', '2026-08-29 19:35:00.000', NULL, NULL, NULL, '2026-08-29 19:00:00.000', '2026-08-31 18:38:29.000'),
-(2009, 'NNM-260830-2009', 22, 116, NULL, NULL, 10, '91 Trần Văn Khéo, Phường Cái Khế, Quận Ninh Kiều, TP. Cần Thơ', '10.0457000', '105.7836000', '10.0360000', '105.7760000', '4.40', 125000, 26000, 0, NULL, 151000, 0, 106250, 44750, 'delivered', 'paid', 'cod', 'Thêm nước tương', NULL, '2026-08-30 11:00:00.000', '2026-08-30 11:03:00.000', '2026-08-30 11:18:00.000', '2026-08-30 11:22:00.000', '2026-08-30 11:35:00.000', NULL, NULL, NULL, '2026-08-30 11:00:00.000', '2026-08-31 18:38:29.000'),
-(2010, 'NNM-260830-2010', 2, 117, NULL, NULL, 1, '12 Nguyễn Việt Hồng, Phường An Phú, Quận Ninh Kiều, TP. Cần Thơ', '10.0302000', '105.7791000', '10.0370000', '105.7770000', '2.60', 87000, 18000, 0, NULL, 105000, 0, 76560, 28440, 'delivered', 'paid', 'vnpay', '50% đường', NULL, '2026-08-30 18:00:00.000', '2026-08-30 18:03:00.000', '2026-08-30 18:18:00.000', '2026-08-30 18:22:00.000', '2026-08-30 18:35:00.000', NULL, NULL, NULL, '2026-08-30 18:00:00.000', '2026-08-31 18:38:29.000'),
-(2011, 'NNM-260901-2011', 2, 1, NULL, NULL, 1, '12 Nguyễn Việt Hồng, Phường An Phú, Quận Ninh Kiều, TP. Cần Thơ', '10.0302000', '105.7791000', '10.0210000', '105.7610000', '2.10', 204000, 17000, 0, NULL, 221000, 0, 173400, 47600, 'accepted', 'paid', 'vnpay', 'Gọi khi đến nơi', '2026-09-01 19:05:00.000', '2026-09-01 18:30:00.000', '2026-09-01 18:33:00.000', NULL, NULL, NULL, NULL, NULL, NULL, '2026-09-01 18:30:00.000', '2026-08-31 18:38:29.000'),
-(2012, 'NNM-260901-2012', 15, 2, NULL, NULL, 3, '24 Mậu Thân, Phường An Hòa, Quận Ninh Kiều, TP. Cần Thơ', '10.0376000', '105.7698000', '10.0220000', '105.7620000', '2.90', 150000, 19000, 0, NULL, 169000, 0, 127500, 41500, 'preparing', 'paid', 'vnpay', 'Không hành', '2026-09-01 19:20:00.000', '2026-09-01 18:45:00.000', '2026-09-01 18:48:00.000', NULL, NULL, NULL, NULL, NULL, NULL, '2026-09-01 18:45:00.000', '2026-08-31 18:38:29.000'),
-(2013, 'NNM-260901-2013', 16, 5, NULL, NULL, 4, '65 Trần Hưng Đạo, Phường An Nghiệp, Quận Ninh Kiều, TP. Cần Thơ', '10.0401000', '105.7821000', '10.0250000', '105.7650000', '3.50', 168000, 22000, 0, NULL, 190000, 0, 142800, 47200, 'ready_for_pickup', 'unpaid', 'cod', NULL, '2026-09-01 19:35:00.000', '2026-09-01 19:00:00.000', '2026-09-01 19:03:00.000', '2026-09-01 19:18:00.000', NULL, NULL, NULL, NULL, NULL, '2026-09-01 19:00:00.000', '2026-08-31 18:38:29.000'),
-(2014, 'NNM-260901-2014', 17, 108, NULL, NULL, 5, '18 Nguyễn Văn Cừ, Phường An Khánh, Quận Ninh Kiều, TP. Cần Thơ', '10.0297000', '105.7589000', '10.0280000', '105.7680000', '2.40', 100000, 17000, 0, NULL, 117000, 0, 85000, 32000, 'delivering', 'paid', 'vnpay', 'Xin thêm canh', '2026-09-01 19:50:00.000', '2026-09-01 19:15:00.000', '2026-09-01 19:18:00.000', '2026-09-01 19:33:00.000', '2026-09-01 19:37:00.000', NULL, NULL, NULL, NULL, '2026-09-01 19:15:00.000', '2026-08-31 18:38:29.000'),
-(2015, 'NNM-260831-2015', 18, 1, NULL, NULL, 6, '102 Cách Mạng Tháng Tám, Phường Cái Khế, Quận Ninh Kiều, TP. Cần Thơ', '10.0511000', '105.7859000', '10.0210000', '105.7610000', '2.30', 204000, 17000, 0, NULL, 221000, 0, 173400, 47600, 'delivered', 'paid', 'cod', 'Cắt pizza giúp mình', NULL, '2026-08-31 12:00:00.000', '2026-08-31 12:03:00.000', '2026-08-31 12:18:00.000', '2026-08-31 12:22:00.000', '2026-08-31 12:35:00.000', NULL, NULL, NULL, '2026-08-31 12:00:00.000', '2026-08-31 18:38:29.000'),
-(2016, 'NNM-260901-2016', 19, 1, NULL, NULL, 7, '33 Lý Tự Trọng, Phường An Cư, Quận Ninh Kiều, TP. Cần Thơ', '10.0341000', '105.7810000', '10.0210000', '105.7610000', '3.10', 184000, 20000, 0, NULL, 204000, 0, 156400, 47600, 'delivered', 'paid', 'vnpay', NULL, NULL, '2026-09-01 12:00:00.000', '2026-09-01 12:03:00.000', '2026-09-01 12:18:00.000', '2026-09-01 12:22:00.000', '2026-09-01 12:35:00.000', NULL, NULL, NULL, '2026-09-01 12:00:00.000', '2026-08-31 18:38:29.000');
+INSERT INTO `orders` (`id`, `order_code`, `customer_id`, `restaurant_id`, `voucher_id`, `delivery_address_id`, `delivery_address_snapshot`, `delivery_lat`, `delivery_lng`, `pickup_lat`, `pickup_lng`, `distance_km`, `subtotal`, `delivery_fee`, `discount_amount`, `voucher_code_snapshot`, `total_amount`, `merchant_earning`, `platform_fee`, `status`, `payment_status`, `payment_method`, `customer_note`, `estimated_delivery_at`, `placed_at`, `accepted_at`, `ready_at`, `picked_up_at`, `delivered_at`, `cancelled_at`, `cancelled_by_role`, `cancel_reason`, `created_at`, `updated_at`) VALUES
+(1, 'NNM-260805-0001', 2, 5, NULL, 1, '12 Nguyễn Việt Hồng, Phường An Phú, Quận Ninh Kiều, TP. Cần Thơ', '10.0302000', '105.7791000', '10.0250000', '105.7650000', '3.40', 588000, 62000, 0, NULL, 650000, 499800, 150200, 'delivered', 'paid', 'vnpay', NULL, NULL, '2026-08-05 11:20:00.000', '2026-08-05 11:23:00.000', '2026-08-05 11:38:00.000', '2026-08-05 11:42:00.000', '2026-08-05 11:55:00.000', NULL, NULL, NULL, '2026-08-05 11:20:00.000', '2026-08-31 18:38:29.000'),
+(2, 'NNM-260808-0002', 2, 2, NULL, 1, '12 Nguyễn Việt Hồng, Phường An Phú, Quận Ninh Kiều, TP. Cần Thơ', '10.0302000', '105.7791000', '10.0220000', '105.7620000', '1.80', 689000, 50000, 89000, NULL, 650000, 585650, 153350, 'delivered', 'paid', 'vnpay', NULL, NULL, '2026-08-08 18:10:00.000', '2026-08-08 18:13:00.000', '2026-08-08 18:28:00.000', '2026-08-08 18:32:00.000', '2026-08-08 18:45:00.000', NULL, NULL, NULL, '2026-08-08 18:10:00.000', '2026-08-31 18:38:29.000'),
+(3, 'NNM-260830-0003', 2, 1, NULL, 1, '12 Nguyễn Việt Hồng, Phường An Phú, Quận Ninh Kiều, TP. Cần Thơ', '10.0302000', '105.7791000', '10.0210000', '105.7610000', '0.50', 638000, 62000, 0, NULL, 700000, 542300, 157700, 'payment_failed', 'failed', 'vnpay', 'Làm ơn không lấy húng quế', NULL, '2026-08-30 09:00:00.000', NULL, NULL, NULL, NULL, NULL, NULL, 'Giao dịch VNPay không được ngân hàng chấp thuận.', '2026-08-30 09:00:00.000', '2026-08-31 18:38:29.000'),
+(4, 'NNM-260830-0004', 15, 1, NULL, 3, '24 Mậu Thân, Phường An Hòa, Quận Ninh Kiều, TP. Cần Thơ', '10.0376000', '105.7698000', '10.0210000', '105.7610000', '1.20', 800000, 62000, 0, NULL, 862000, 680000, 182000, 'cancelled', 'refunded', 'vnpay', NULL, NULL, '2026-08-30 14:00:00.000', NULL, NULL, NULL, NULL, '2026-08-30 14:06:00.000', 'customer', 'Khách hàng thay đổi kế hoạch trước khi quán xác nhận.', '2026-08-30 14:00:00.000', '2026-08-31 18:38:29.000'),
+(5, 'NNM-260831-0005', 16, 1, NULL, 4, '65 Trần Hưng Đạo, Phường An Nghiệp, Quận Ninh Kiều, TP. Cần Thơ', '10.0401000', '105.7821000', '10.0210000', '105.7610000', '2.80', 776000, 62000, 0, NULL, 838000, 659600, 178400, 'expired', 'unpaid', 'cod', 'Thêm dầu ớt', NULL, '2026-08-31 09:00:00.000', NULL, NULL, NULL, NULL, NULL, NULL, 'Đơn hết thời gian chờ nhà hàng xác nhận.', '2026-08-31 09:00:00.000', '2026-08-31 18:38:29.000'),
+(6, 'NNM-260901-0006', 17, 1, NULL, 5, '18 Nguyễn Văn Cừ, Phường An Khánh, Quận Ninh Kiều, TP. Cần Thơ', '10.0297000', '105.7589000', '10.0210000', '105.7610000', '3.30', 526000, 62000, 0, NULL, 588000, 447100, 140900, 'placed', 'unpaid', 'cod', NULL, '2026-09-01 19:35:00.000', '2026-09-01 19:00:00.000', NULL, NULL, NULL, NULL, NULL, NULL, NULL, '2026-09-01 19:00:00.000', '2026-08-31 18:38:29.000'),
+(7, 'NNM-260812-0007', 18, 1, NULL, 6, '102 Cách Mạng Tháng Tám, Phường Cái Khế, Quận Ninh Kiều, TP. Cần Thơ', '10.0511000', '105.7859000', '10.0210000', '105.7610000', '2.10', 400000, 62000, 0, NULL, 462000, 340000, 122000, 'delivered', 'paid', 'cod', NULL, NULL, '2026-08-12 12:15:00.000', '2026-08-12 12:18:00.000', '2026-08-12 12:33:00.000', '2026-08-12 12:37:00.000', '2026-08-12 12:50:00.000', NULL, NULL, NULL, '2026-08-12 12:15:00.000', '2026-08-31 18:38:29.000'),
+(8, 'NNM-260815-0008', 19, 1, NULL, 7, '33 Lý Tự Trọng, Phường An Cư, Quận Ninh Kiều, TP. Cần Thơ', '10.0341000', '105.7810000', '10.0210000', '105.7610000', '1.40', 1014000, 62000, 0, NULL, 1076000, 861900, 214100, 'delivered', 'paid', 'vnpay', 'Không gluten — đế không gluten', NULL, '2026-08-15 18:20:00.000', '2026-08-15 18:23:00.000', '2026-08-15 18:38:00.000', '2026-08-15 18:42:00.000', '2026-08-15 18:55:00.000', NULL, NULL, NULL, '2026-08-15 18:20:00.000', '2026-08-31 18:38:29.000'),
+(9, 'NNM-260818-0009', 20, 1, NULL, 8, '77 Nguyễn Trãi, Phường Cái Khế, Quận Ninh Kiều, TP. Cần Thơ', '10.0485000', '105.7846000', '10.0210000', '105.7610000', '5.40', 438000, 62000, 0, NULL, 500000, 372300, 127700, 'delivered', 'paid', 'vnpay', NULL, NULL, '2026-08-18 11:40:00.000', '2026-08-18 11:43:00.000', '2026-08-18 11:58:00.000', '2026-08-18 12:02:00.000', '2026-08-18 12:15:00.000', NULL, NULL, NULL, '2026-08-18 11:40:00.000', '2026-08-31 18:38:29.000'),
+(10, 'NNM-260820-0010', 21, 1, NULL, 9, '46 Hòa Bình, Phường Tân An, Quận Ninh Kiều, TP. Cần Thơ', '10.0320000', '105.7871000', '10.0210000', '105.7610000', '6.80', 338000, 62000, 0, NULL, 400000, 287300, 112700, 'delivered', 'paid', 'vnpay', 'Giao chậm một chút cũng được', NULL, '2026-08-20 12:05:00.000', '2026-08-20 12:08:00.000', '2026-08-20 12:23:00.000', '2026-08-20 12:27:00.000', '2026-08-20 12:40:00.000', NULL, NULL, NULL, '2026-08-20 12:05:00.000', '2026-08-31 18:38:29.000'),
+(11, 'NNM-260822-0011', 22, 1, NULL, 10, '91 Trần Văn Khéo, Phường Cái Khế, Quận Ninh Kiều, TP. Cần Thơ', '10.0457000', '105.7836000', '10.0210000', '105.7610000', '3.10', 300000, 62000, 0, NULL, 362000, 255000, 107000, 'delivered', 'paid', 'cod', NULL, NULL, '2026-08-22 18:30:00.000', '2026-08-22 18:33:00.000', '2026-08-22 18:48:00.000', '2026-08-22 18:52:00.000', '2026-08-22 19:05:00.000', NULL, NULL, NULL, '2026-08-22 18:30:00.000', '2026-08-31 18:38:29.000'),
+(2001, 'NNM-260824-2001', 2, 2, NULL, 1, '12 Nguyễn Việt Hồng, Phường An Phú, Quận Ninh Kiều, TP. Cần Thơ', '10.0302000', '105.7791000', '10.0220000', '105.7620000', '2.80', 134000, 18000, 0, NULL, 152000, 113900, 38100, 'delivered', 'paid', 'cod', 'Ít tương ớt', NULL, '2026-08-24 11:30:00.000', '2026-08-24 11:33:00.000', '2026-08-24 11:48:00.000', '2026-08-24 11:52:00.000', '2026-08-24 12:05:00.000', NULL, NULL, NULL, '2026-08-24 11:30:00.000', '2026-08-31 18:38:29.000'),
+(2002, 'NNM-260825-2002', 15, 3, NULL, 3, '24 Mậu Thân, Phường An Hòa, Quận Ninh Kiều, TP. Cần Thơ', '10.0376000', '105.7698000', '10.0230000', '105.7630000', '3.40', 284000, 22000, 0, NULL, 306000, 232880, 73120, 'delivered', 'paid', 'vnpay', NULL, NULL, '2026-08-25 18:00:00.000', '2026-08-25 18:03:00.000', '2026-08-25 18:18:00.000', '2026-08-25 18:22:00.000', '2026-08-25 18:35:00.000', NULL, NULL, NULL, '2026-08-25 18:00:00.000', '2026-08-31 18:38:29.000'),
+(2003, 'NNM-260826-2003', 16, 5, NULL, 4, '65 Trần Hưng Đạo, Phường An Nghiệp, Quận Ninh Kiều, TP. Cần Thơ', '10.0401000', '105.7821000', '10.0250000', '105.7650000', '4.10', 178000, 25000, 0, NULL, 203000, 151300, 51700, 'delivered', 'paid', 'cod', 'Không lấy đũa', NULL, '2026-08-26 11:00:00.000', '2026-08-26 11:03:00.000', '2026-08-26 11:18:00.000', '2026-08-26 11:22:00.000', '2026-08-26 11:35:00.000', NULL, NULL, NULL, '2026-08-26 11:00:00.000', '2026-08-31 18:38:29.000'),
+(2004, 'NNM-260827-2004', 17, 7, NULL, 5, '18 Nguyễn Văn Cừ, Phường An Khánh, Quận Ninh Kiều, TP. Cần Thơ', '10.0297000', '105.7589000', '10.0270000', '105.7670000', '2.20', 94000, 16000, 0, NULL, 110000, 82720, 27280, 'delivered', 'paid', 'vnpay', NULL, NULL, '2026-08-27 08:00:00.000', '2026-08-27 08:03:00.000', '2026-08-27 08:18:00.000', '2026-08-27 08:22:00.000', '2026-08-27 08:35:00.000', NULL, NULL, NULL, '2026-08-27 08:00:00.000', '2026-08-31 18:38:29.000'),
+(2005, 'NNM-260828-2005', 18, 108, NULL, 6, '102 Cách Mạng Tháng Tám, Phường Cái Khế, Quận Ninh Kiều, TP. Cần Thơ', '10.0511000', '105.7859000', '10.0280000', '105.7680000', '3.00', 118000, 19000, 0, NULL, 137000, 100300, 36700, 'delivered', 'paid', 'cod', 'Giao tại lễ tân', NULL, '2026-08-28 11:00:00.000', '2026-08-28 11:03:00.000', '2026-08-28 11:18:00.000', '2026-08-28 11:22:00.000', '2026-08-28 11:35:00.000', NULL, NULL, NULL, '2026-08-28 11:00:00.000', '2026-08-31 18:38:29.000'),
+(2006, 'NNM-260828-2006', 19, 109, NULL, 7, '33 Lý Tự Trọng, Phường An Cư, Quận Ninh Kiều, TP. Cần Thơ', '10.0341000', '105.7810000', '10.0290000', '105.7690000', '1.90', 72000, 15000, 0, NULL, 87000, 63360, 23640, 'delivered', 'paid', 'vnpay', 'Ít đá', NULL, '2026-08-28 18:00:00.000', '2026-08-28 18:03:00.000', '2026-08-28 18:18:00.000', '2026-08-28 18:22:00.000', '2026-08-28 18:35:00.000', NULL, NULL, NULL, '2026-08-28 18:00:00.000', '2026-08-31 18:38:29.000'),
+(2007, 'NNM-260829-2007', 20, 110, NULL, 8, '77 Nguyễn Trãi, Phường Cái Khế, Quận Ninh Kiều, TP. Cần Thơ', '10.0485000', '105.7846000', '10.0300000', '105.7700000', '2.50', 90000, 17000, 0, NULL, 107000, 79200, 27800, 'delivered', 'paid', 'cod', 'Không cay', NULL, '2026-08-29 10:00:00.000', '2026-08-29 10:03:00.000', '2026-08-29 10:18:00.000', '2026-08-29 10:22:00.000', '2026-08-29 10:35:00.000', NULL, NULL, NULL, '2026-08-29 10:00:00.000', '2026-08-31 18:38:29.000'),
+(2008, 'NNM-260829-2008', 21, 115, NULL, 9, '46 Hòa Bình, Phường Tân An, Quận Ninh Kiều, TP. Cần Thơ', '10.0320000', '105.7871000', '10.0350000', '105.7750000', '3.70', 108000, 23000, 0, NULL, 131000, 91800, 39200, 'delivered', 'paid', 'vnpay', NULL, NULL, '2026-08-29 19:00:00.000', '2026-08-29 19:03:00.000', '2026-08-29 19:18:00.000', '2026-08-29 19:22:00.000', '2026-08-29 19:35:00.000', NULL, NULL, NULL, '2026-08-29 19:00:00.000', '2026-08-31 18:38:29.000'),
+(2009, 'NNM-260830-2009', 22, 116, NULL, 10, '91 Trần Văn Khéo, Phường Cái Khế, Quận Ninh Kiều, TP. Cần Thơ', '10.0457000', '105.7836000', '10.0360000', '105.7760000', '4.40', 125000, 26000, 0, NULL, 151000, 106250, 44750, 'delivered', 'paid', 'cod', 'Thêm nước tương', NULL, '2026-08-30 11:00:00.000', '2026-08-30 11:03:00.000', '2026-08-30 11:18:00.000', '2026-08-30 11:22:00.000', '2026-08-30 11:35:00.000', NULL, NULL, NULL, '2026-08-30 11:00:00.000', '2026-08-31 18:38:29.000'),
+(2010, 'NNM-260830-2010', 2, 117, NULL, 1, '12 Nguyễn Việt Hồng, Phường An Phú, Quận Ninh Kiều, TP. Cần Thơ', '10.0302000', '105.7791000', '10.0370000', '105.7770000', '2.60', 87000, 18000, 0, NULL, 105000, 76560, 28440, 'delivered', 'paid', 'vnpay', '50% đường', NULL, '2026-08-30 18:00:00.000', '2026-08-30 18:03:00.000', '2026-08-30 18:18:00.000', '2026-08-30 18:22:00.000', '2026-08-30 18:35:00.000', NULL, NULL, NULL, '2026-08-30 18:00:00.000', '2026-08-31 18:38:29.000'),
+(2011, 'NNM-260901-2011', 2, 1, NULL, 1, '12 Nguyễn Việt Hồng, Phường An Phú, Quận Ninh Kiều, TP. Cần Thơ', '10.0302000', '105.7791000', '10.0210000', '105.7610000', '2.10', 204000, 17000, 0, NULL, 221000, 173400, 47600, 'accepted', 'paid', 'vnpay', 'Gọi khi đến nơi', '2026-09-01 19:05:00.000', '2026-09-01 18:30:00.000', '2026-09-01 18:33:00.000', NULL, NULL, NULL, NULL, NULL, NULL, '2026-09-01 18:30:00.000', '2026-08-31 18:38:29.000'),
+(2012, 'NNM-260901-2012', 15, 2, NULL, 3, '24 Mậu Thân, Phường An Hòa, Quận Ninh Kiều, TP. Cần Thơ', '10.0376000', '105.7698000', '10.0220000', '105.7620000', '2.90', 150000, 19000, 0, NULL, 169000, 127500, 41500, 'preparing', 'paid', 'vnpay', 'Không hành', '2026-09-01 19:20:00.000', '2026-09-01 18:45:00.000', '2026-09-01 18:48:00.000', NULL, NULL, NULL, NULL, NULL, NULL, '2026-09-01 18:45:00.000', '2026-08-31 18:38:29.000'),
+(2013, 'NNM-260901-2013', 16, 5, NULL, 4, '65 Trần Hưng Đạo, Phường An Nghiệp, Quận Ninh Kiều, TP. Cần Thơ', '10.0401000', '105.7821000', '10.0250000', '105.7650000', '3.50', 168000, 22000, 0, NULL, 190000, 142800, 47200, 'ready_for_pickup', 'unpaid', 'cod', NULL, '2026-09-01 19:35:00.000', '2026-09-01 19:00:00.000', '2026-09-01 19:03:00.000', '2026-09-01 19:18:00.000', NULL, NULL, NULL, NULL, NULL, '2026-09-01 19:00:00.000', '2026-08-31 18:38:29.000'),
+(2014, 'NNM-260901-2014', 17, 108, NULL, 5, '18 Nguyễn Văn Cừ, Phường An Khánh, Quận Ninh Kiều, TP. Cần Thơ', '10.0297000', '105.7589000', '10.0280000', '105.7680000', '2.40', 100000, 17000, 0, NULL, 117000, 85000, 32000, 'delivering', 'paid', 'vnpay', 'Xin thêm canh', '2026-09-01 19:50:00.000', '2026-09-01 19:15:00.000', '2026-09-01 19:18:00.000', '2026-09-01 19:33:00.000', '2026-09-01 19:37:00.000', NULL, NULL, NULL, NULL, '2026-09-01 19:15:00.000', '2026-08-31 18:38:29.000'),
+(2015, 'NNM-260831-2015', 18, 1, NULL, 6, '102 Cách Mạng Tháng Tám, Phường Cái Khế, Quận Ninh Kiều, TP. Cần Thơ', '10.0511000', '105.7859000', '10.0210000', '105.7610000', '2.30', 204000, 17000, 0, NULL, 221000, 173400, 47600, 'delivered', 'paid', 'cod', 'Cắt pizza giúp mình', NULL, '2026-08-31 12:00:00.000', '2026-08-31 12:03:00.000', '2026-08-31 12:18:00.000', '2026-08-31 12:22:00.000', '2026-08-31 12:35:00.000', NULL, NULL, NULL, '2026-08-31 12:00:00.000', '2026-08-31 18:38:29.000'),
+(2016, 'NNM-260901-2016', 19, 1, NULL, 7, '33 Lý Tự Trọng, Phường An Cư, Quận Ninh Kiều, TP. Cần Thơ', '10.0341000', '105.7810000', '10.0210000', '105.7610000', '3.10', 184000, 20000, 0, NULL, 204000, 156400, 47600, 'delivered', 'paid', 'vnpay', NULL, NULL, '2026-09-01 12:00:00.000', '2026-09-01 12:03:00.000', '2026-09-01 12:18:00.000', '2026-09-01 12:22:00.000', '2026-09-01 12:35:00.000', NULL, NULL, NULL, '2026-09-01 12:00:00.000', '2026-08-31 18:38:29.000');
 
 DROP TABLE IF EXISTS `otp_codes`;
 CREATE TABLE `otp_codes` (
@@ -1026,7 +965,7 @@ CREATE TABLE `uploaded_assets` (
 DROP TABLE IF EXISTS `user_roles`;
 CREATE TABLE `user_roles` (
   `user_id` bigint unsigned NOT NULL,
-  `role` enum('customer','merchant','driver','admin') CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci NOT NULL,
+  `role` enum('customer','merchant','admin') CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci NOT NULL,
   `granted_at` datetime NOT NULL DEFAULT CURRENT_TIMESTAMP,
   PRIMARY KEY (`user_id`,`role`),
   CONSTRAINT `fk_user_roles_user` FOREIGN KEY (`user_id`) REFERENCES `users` (`id`) ON DELETE CASCADE
@@ -1075,7 +1014,7 @@ CREATE TABLE `users` (
   `password_hash` varchar(255) CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci NOT NULL,
   `full_name` varchar(120) CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci NOT NULL,
   `avatar_url` varchar(500) CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci DEFAULT NULL,
-  `primary_role` enum('customer','merchant','driver','admin') CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci NOT NULL DEFAULT 'customer',
+  `primary_role` enum('customer','merchant','admin') CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci NOT NULL DEFAULT 'customer',
   `status` enum('pending','active','suspended','banned') CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci NOT NULL DEFAULT 'active',
   `email_verified_at` datetime DEFAULT NULL,
   `phone_verified_at` datetime DEFAULT NULL,
@@ -1214,7 +1153,7 @@ DROP TABLE IF EXISTS `wallets`;
 CREATE TABLE `wallets` (
   `id` bigint unsigned NOT NULL AUTO_INCREMENT,
   `user_id` bigint unsigned NOT NULL,
-  `owner_type` enum('driver','merchant') CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci NOT NULL,
+  `owner_type` enum('merchant') CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci NOT NULL,
   `balance` bigint NOT NULL DEFAULT '0',
   `pending_balance` bigint NOT NULL DEFAULT '0',
   `total_earned` bigint NOT NULL DEFAULT '0',
@@ -1240,7 +1179,7 @@ INSERT INTO `wallets` (`id`, `user_id`, `owner_type`, `balance`, `pending_balanc
 (105, 134, 'merchant', 350000, 0, 850000, 500000, 0, '2026-08-13 01:47:48.000', '2026-08-13 01:47:48.000');
 
 -- Rebuild status history after all referenced tables exist. Delivery is operated
--- by the platform, so no event or visible copy depends on a driver actor.
+-- by the platform, so no event or visible copy depends on a third-party actor.
 UPDATE `orders`
 SET `updated_at` = CASE
   WHEN `status` = 'delivered' THEN `delivered_at`

@@ -68,9 +68,10 @@ total_amount = merchant_earning + platform_fee - platform_funded_discount
 Voucher do sàn tài trợ không làm giảm `merchant_earning`. Phí giao được nền tảng giữ để thanh
 toán hoạt động vận chuyển bên ngoài, theo ADR-001. Mọi số tiền dùng số nguyên VND.
 
-## 5. Legacy không thuộc runtime
+## 5. Legacy driver đã loại bỏ
 
-`driver_profiles`, `driver_assignments`, `orders.driver_id`, `orders.driver_earning` và các enum
-`driver` được giữ tạm để tương thích dump/dữ liệu cũ. Không có route, trang hay use case công khai
-sử dụng chúng. Kế hoạch contract: backup -> kiểm tra zero usage -> migration drop riêng -> restore
-rehearsal; chỉ thực hiện sau báo cáo 03/09/2026.
+Schema driver cũ (`driver_profiles`, `driver_assignments`, `orders.driver_id`,
+`orders.driver_earning`, enum `driver`) đã bị xóa bởi migration contract
+`20261214_drop_legacy_driver_schema.sql` (Slice 9, PAND-18) sau khi backup,
+kiểm tra zero usage bằng `db:preflight-driver-drop` và rehearsal restore.
+Không có route, trang hay use case công khai nào sử dụng chúng.

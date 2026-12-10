@@ -38,6 +38,5 @@ Không đúng phạm vi sản phẩm và khiến nghiệp vụ giao hàng thiế
 ## Hệ quả
 
 - UI, use case, ERD và kịch bản demo chỉ trình bày ba vai trò.
-- Trạng thái `ready_for_pickup`, cột `driver_id` và các bảng driver tồn tại chỉ vì tương thích dữ liệu.
-- Migration contract xóa legacy chỉ được thực hiện sau báo cáo, sau backup và rehearsal restore.
+- Cột `driver_id`, các bảng driver và giá trị enum `driver` đã bị xóa bởi migration contract Slice 9 (`20261214_drop_legacy_driver_schema.sql`), thực hiện sau báo cáo, backup và rehearsal restore; trạng thái `ready_for_pickup` vẫn giữ vì tương thích dữ liệu.
 
