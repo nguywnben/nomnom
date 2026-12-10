@@ -10,7 +10,7 @@ process.env.VNPAY_API_URL = process.env.VNPAY_API_URL || 'https://gateway.invali
 
 const { default: pool } = await import('../db/pool.js');
 const { signAccessToken } = await import('../lib/auth.js');
-const { QUERYDR_RESPONSE_FIELDS, signPipeFields } = await import('../lib/vnpay.js');
+const { QUERYDR_RESPONSE_FIELDS, REFUND_RESPONSE_FIELDS, signPipeFields } = await import('../lib/vnpay.js');
 const { default: adminRoutes } = await import('./admin.routes.js');
 const { reconcileDueRefunds } = await import('../lib/refundReconciliation.js');
 
@@ -36,7 +36,7 @@ async function seedUser({ role, prefix }) {
   return { id: result.insertId, primary_role: role };
 }
 
-async function seedInitiatedRefund(prefix) {
+async function seedInitiatedRefund(prefix, { createRefund = true } = {}) {
   const admin = await seedUser({ role: 'admin', prefix: `${prefix}-admin` });
   const customer = await seedUser({ role: 'customer', prefix: `${prefix}-customer` });
   const merchant = await seedUser({ role: 'merchant', prefix: `${prefix}-merchant` });
@@ -80,14 +80,18 @@ async function seedInitiatedRefund(prefix) {
   );
 
   const requestId = `RF-QDR-${suffix}`.slice(0, 120);
-  const [refund] = await pool.query(
-    `INSERT INTO payment_refunds (payment_id, order_id, request_id, amount, status)
-     VALUES (?, ?, ?, ?, 'initiated')`,
-    [payment.insertId, orderId, requestId, totalAmount],
-  );
+  let refundId = null;
+  if (createRefund) {
+    const [refund] = await pool.query(
+      `INSERT INTO payment_refunds (payment_id, order_id, request_id, amount, status)
+       VALUES (?, ?, ?, ?, 'initiated')`,
+      [payment.insertId, orderId, requestId, totalAmount],
+    );
+    refundId = refund.insertId;
+  }
   return {
     admin, customer, merchant, orderId, gatewayReference, totalAmount,
-    refundId: refund.insertId, requestId,
+    refundId, requestId,
     gatewayTxnNo: `14${suffix}`,
   };
 }
@@ -507,4 +511,178 @@ test('background sweep finalizes with a system-actor audit trail (admin_id NULL)
     ? JSON.parse(systemAudits[0].metadata)
     : systemAudits[0].metadata;
   assert.equal(metadata.nguon, 'system');
+});
+
+test('QueryDR payment-type echo (type 01) does not finalize the refund or cancel the order', async () => {
+  const seed = await seedInitiatedRefund('paytype');
+  const result = await reconcileWithStubbedGateway(seed, () => queryDrResponse(seed, {
+    vnp_TransactionType: '01',
+  }));
+  assert.equal(result.status, 202);
+  assert.equal(result.body.refund.status, 'initiated');
+  const [[order]] = await pool.query('SELECT status, payment_status FROM orders WHERE id = ?', [seed.orderId]);
+  assert.equal(order.status, 'placed');
+  assert.equal(order.payment_status, 'paid');
+});
+
+test('manual reconcile respects the scheduled backoff time', async () => {
+  const seed = await seedInitiatedRefund('nextthrottle');
+  await pool.query(
+    'UPDATE payment_refunds SET reconcile_attempts = 1, next_reconcile_at = NOW() + INTERVAL 5 MINUTE WHERE id = ?',
+    [seed.refundId],
+  );
+  const result = await reconcileWithStubbedGateway(seed, () => queryDrResponse(seed));
+  assert.equal(result.status, 429);
+  assert.equal(result.body.code, 'REFUND_RECONCILE_THROTTLED');
+  assert.ok(result.body.retryAfterSeconds >= 240, `retryAfter=${result.body.retryAfterSeconds}`);
+  assert.equal(result.calls.length, 0);
+});
+
+test('simultaneous double reconcile finalizes exactly once', async () => {
+  const seed = await seedInitiatedRefund('concurrent');
+  const originalFetch = globalThis.fetch;
+  const calls = [];
+  let releaseGateway;
+  const gatewayGate = new Promise((resolve) => { releaseGateway = resolve; });
+  globalThis.fetch = async (url, options) => {
+    if (!String(url).includes('gateway.invalid')) return originalFetch(url, options);
+    calls.push(JSON.parse(options.body));
+    await gatewayGate;
+    return { ok: true, text: async () => JSON.stringify(queryDrResponse(seed)) };
+  };
+  try {
+    const auth = { Authorization: `Bearer ${tokenFor(seed.admin, ['admin'])}` };
+    const attempt = () => fetch(`${baseUrl}/api/v1/admin/refunds/${seed.refundId}/reconcile`, {
+      method: 'POST',
+      headers: { ...auth, 'Content-Type': 'application/json' },
+      body: JSON.stringify({}),
+    }).then(async (res) => ({ status: res.status, body: await res.json().catch(() => ({})) }));
+
+    const both = Promise.all([attempt(), attempt()]);
+    // Wait until both requests have reached the gateway, then release them together.
+    for (let i = 0; i < 100 && calls.length < 2; i += 1) {
+      await new Promise((resolve) => setTimeout(resolve, 10));
+    }
+    assert.equal(calls.length, 2);
+    releaseGateway();
+    const results = await both;
+
+    assert.deepEqual(results.map((r) => r.status).sort(), [200, 200]);
+    const outcomes = results.map((r) => r.body.outcome).sort();
+    assert.deepEqual(outcomes, ['already_terminal', 'succeeded']);
+
+    const [[order]] = await pool.query('SELECT status, payment_status FROM orders WHERE id = ?', [seed.orderId]);
+    assert.equal(order.status, 'cancelled');
+    assert.equal(order.payment_status, 'refunded');
+    const [[refund]] = await pool.query('SELECT status FROM payment_refunds WHERE id = ?', [seed.refundId]);
+    assert.equal(refund.status, 'succeeded');
+    const [cancels] = await pool.query(
+      "SELECT id FROM audit_logs WHERE action = 'huy_don_hang' AND target_type = 'order' AND target_id = ?",
+      [String(seed.orderId)],
+    );
+    assert.equal(cancels.length, 1);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
+test('sweep respects its deadline budget', async () => {
+  const seed = await seedInitiatedRefund('deadline');
+  await pool.query(
+    'UPDATE payment_refunds SET next_reconcile_at = NOW() - INTERVAL 1 MINUTE WHERE id = ?',
+    [seed.refundId],
+  );
+  const summary = await reconcileDueRefunds({
+    deadlineMs: 0,
+    fetchFn: async () => { throw new Error('must not be called'); },
+  });
+  assert.equal(summary.truncated, true);
+  assert.equal(summary.checked, 0);
+  const [[refund]] = await pool.query('SELECT status FROM payment_refunds WHERE id = ?', [seed.refundId]);
+  assert.equal(refund.status, 'initiated');
+});
+
+test('phase-2 initiation never overwrites a refund finalized while its gateway call was in flight', async () => {
+  const seed = await seedInitiatedRefund('phase2race', { createRefund: false });
+  const originalFetch = globalThis.fetch;
+  let releaseGateway;
+  let signalEntered;
+  const entered = new Promise((resolve) => { signalEntered = resolve; });
+  const gate = new Promise((resolve) => { releaseGateway = resolve; });
+  globalThis.fetch = async (url, options) => {
+    if (!String(url).includes('gateway.invalid')) return originalFetch(url, options);
+    const requestBody = JSON.parse(options.body);
+    signalEntered(requestBody);
+    await gate;
+    // Signed terminal FAILURE: without the phase-2 recheck this would
+    // downgrade the manually-resolved succeeded refund to failed.
+    const response = {
+      vnp_ResponseId: 'test-refund-response',
+      vnp_Command: 'refund',
+      vnp_ResponseCode: '91',
+      vnp_Message: 'Transaction not found',
+      vnp_TmnCode: process.env.VNPAY_TMN_CODE,
+      vnp_TxnRef: seed.gatewayReference,
+      vnp_Amount: String(seed.totalAmount * 100),
+      vnp_BankCode: 'NCB',
+      vnp_PayDate: '20260803194000',
+      vnp_TransactionNo: '',
+      vnp_TransactionType: '02',
+      vnp_TransactionStatus: '02',
+      vnp_OrderInfo: requestBody.vnp_OrderInfo,
+    };
+    response.vnp_SecureHash = signPipeFields(response, REFUND_RESPONSE_FIELDS, SECRET);
+    return { ok: true, text: async () => JSON.stringify(response) };
+  };
+  try {
+    const cancelPromise = fetch(`${baseUrl}/api/v1/admin/orders/${seed.orderId}/cancel`, {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${tokenFor(seed.admin, ['admin'])}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({ reason: 'Hoàn tiền kiểm thử đua finalizer' }),
+    });
+    await entered;
+
+    const [[inFlight]] = await pool.query(
+      'SELECT id, status FROM payment_refunds WHERE order_id = ? ORDER BY id DESC LIMIT 1',
+      [seed.orderId],
+    );
+    assert.equal(inFlight.status, 'initiated');
+
+    const manual = await adminPost({ ...seed, refundId: inFlight.id }, inFlight.id, 'resolve', {
+      resolution: 'succeeded',
+      reason: 'Gateway portal shows refund completed',
+      gatewayTxnId: seed.gatewayTxnNo,
+    });
+    assert.equal(manual.status, 200);
+
+    releaseGateway();
+    const cancelResponse = await cancelPromise;
+    const cancelBody = await cancelResponse.json().catch(() => ({}));
+    assert.equal(cancelResponse.status, 200);
+    assert.equal(cancelBody.refund.status, 'succeeded');
+    assert.equal(cancelBody.refund.transactionNo, seed.gatewayTxnNo);
+
+    const [[refund]] = await pool.query(
+      'SELECT status, gateway_txn_id, failure_reason FROM payment_refunds WHERE id = ?',
+      [inFlight.id],
+    );
+    assert.equal(refund.status, 'succeeded');
+    assert.equal(refund.gateway_txn_id, seed.gatewayTxnNo);
+    assert.equal(refund.failure_reason, null);
+
+    const [[order]] = await pool.query('SELECT status, payment_status FROM orders WHERE id = ?', [seed.orderId]);
+    assert.equal(order.status, 'cancelled');
+    assert.equal(order.payment_status, 'refunded');
+
+    const [cancels] = await pool.query(
+      "SELECT id FROM audit_logs WHERE action = 'huy_don_hang' AND target_type = 'order' AND target_id = ?",
+      [String(seed.orderId)],
+    );
+    assert.equal(cancels.length, 1);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
 });

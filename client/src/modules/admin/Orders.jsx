@@ -126,6 +126,7 @@ export default function AdminOrders() {
 
   // Refund reconciliation (Slice 6): pending QueryDR queue + manual resolve
   const [pendingRefunds, setPendingRefunds] = useState([]);
+  const [pendingTotal, setPendingTotal] = useState(0);
   const [pendingLoading, setPendingLoading] = useState(false);
   const [reconcilingId, setReconcilingId] = useState(null);
   const [resolveTarget, setResolveTarget] = useState(null);
@@ -140,6 +141,7 @@ export default function AdminOrders() {
     try {
       const data = await fetchAdminRefunds({ status: 'initiated', limit: 20 });
       setPendingRefunds(data.items || []);
+      setPendingTotal(data.pagination?.total ?? (data.items || []).length);
     } catch (err) {
       pushToast({
         kind: 'error',
@@ -580,7 +582,7 @@ export default function AdminOrders() {
         <div className="flex items-center justify-between border-b border-hairline px-base py-sm">
           <div className="flex items-center gap-sm">
             <span className="text-title-sm font-semibold text-ink">Hoàn tiền chờ đối soát</span>
-            <Badge tone="warning">{pendingRefunds.length} đang chờ</Badge>
+            <Badge tone="warning">{pendingTotal} đang chờ</Badge>
           </div>
           <Button variant="secondary" size="sm" onClick={loadPendingRefunds} loading={pendingLoading}>
             Làm mới
@@ -637,6 +639,11 @@ export default function AdminOrders() {
               </li>
             ))}
           </ul>
+        )}
+              {pendingTotal > pendingRefunds.length && (
+          <p className="border-t border-hairline px-base py-sm text-caption text-body">
+            Chỉ hiển thị {pendingRefunds.length} khoản gần nhất trong tổng số {pendingTotal} khoản chờ đối soát.
+          </p>
         )}
       </Card>
 
