@@ -16,10 +16,12 @@ import path from 'node:path';
  * of the lock name to avoid unrelated databases blocking each other).
  *
  * Databases that pre-date this runner already match database/nomnom.sql,
- * which reflects every migration up to the cutoff below. On first run with
- * an empty schema_migrations table (and an existing core schema), files
- * before FIRST_MANAGED_MIGRATION are recorded as baselined WITHOUT being
- * executed; FIRST_MANAGED_MIGRATION and later files execute for real. Every
+ * which reflects every migration up to the cutoff below. Until
+ * FIRST_MANAGED_MIGRATION itself is recorded (and an existing core schema
+ * is present), every unrecorded file before the cutoff is recorded as
+ * baselined WITHOUT being executed — including after a crash mid-baseline,
+ * which therefore self-heals on the next run with no manual recovery.
+ * FIRST_MANAGED_MIGRATION and later files execute for real. Every
  * runner-managed migration MUST be idempotent (guarded DDL), because MySQL
  * DDL implicitly commits and a failed file may be partially applied.
  *

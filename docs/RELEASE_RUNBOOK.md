@@ -67,7 +67,9 @@ npm run db:migrate:status
   lỗi). `db:migrate --strict` cũng dừng khi có drift; mặc định migrate chỉ
   cảnh báo rồi chạy tiếp.
 - Lock có phạm vi theo database (`nomnom_db_migrate:<database>`), nên nhiều
-  database trên cùng một MySQL instance không chặn nhau.
+  database trên cùng một MySQL instance không chặn nhau. Lock chờ tối đa
+  30 giây; migrator chạy đồng thời thứ hai sẽ lỗi và dừng thay vì xếp hàng —
+  an toàn, chỉ cần chạy lại sau khi lần chạy đầu kết thúc.
 - Quyền tối thiểu: vì server không còn chạy DDL khi khởi động, tài khoản app
   production chỉ cần quyền DML trên schema ứng dụng; cấp quyền DDL
   (`ALTER`, `CREATE`, `DROP`, `CREATE ROUTINE`) cho tài khoản migrator riêng
