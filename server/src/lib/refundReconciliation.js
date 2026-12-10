@@ -663,14 +663,18 @@ export async function reconcileDueRefunds({ limit = 20, deadlineMs, fetchFn = gl
   );
 
   // Optional wall-clock budget for worker ticks: stop STARTING new refunds
-  // once the deadline passes (an in-flight attempt always finishes and
+  // once the budget is spent (an in-flight attempt always finishes and
   // finalizes atomically). Bounded batch + per-call HTTP timeout already
   // cap the worst case; this keeps a tick from overrunning its schedule.
-  const deadlineAt = deadlineMs === undefined || deadlineMs === null
+  // Elapsed is measured from sweep start with `>=`, so a zero budget
+  // truncates deterministically instead of depending on the wall clock
+  // advancing a full millisecond before the first check (CI flake).
+  const budgetMs = deadlineMs === undefined || deadlineMs === null
     ? null
-    : now.getTime() + Math.max(0, Number(deadlineMs) || 0);
+    : Math.max(0, Number(deadlineMs) || 0);
+  const startedAtMs = Date.now();
   for (const row of rows) {
-    if (deadlineAt !== null && Date.now() > deadlineAt) {
+    if (budgetMs !== null && Date.now() - startedAtMs >= budgetMs) {
       summary.truncated = true;
       break;
     }
