@@ -1714,6 +1714,25 @@ router.post('/orders/:id/cancel', async (req, res, next) => {
         await phase2.rollback();
         return res.status(409).json({ error: 'Không tìm thấy yêu cầu hoàn tiền. Vui lòng tải lại trang.' });
       }
+      if (refundRow.status !== 'initiated') {
+        // A concurrent finalizer (QueryDR button, manual resolve, sweeper)
+        // already settled this refund while the initiation HTTP call was in
+        // flight. Never overwrite its row or re-apply side effects: report
+        // the terminal state that actually happened.
+        await phase2.rollback();
+        if (refundRow.status === 'succeeded') {
+          return res.json({
+            ok: true,
+            order,
+            refund: { status: 'succeeded', transactionNo: refundRow.gateway_txn_id || null },
+          });
+        }
+        return res.status(502).json({
+          error: 'Cổng thanh toán từ chối hoàn tiền. Đơn hàng chưa bị hủy.',
+          code: 'REFUND_REJECTED',
+          reason: refundRow.failure_reason || 'Yêu cầu hoàn tiền đã được đánh dấu thất bại trong lúc xử lý.',
+        });
+      }
 
       if (refundOutcome.status === 'initiated') {
         await phase2.query(

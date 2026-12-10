@@ -143,7 +143,9 @@ export async function applyAdminCancelCore(connection, order, { paymentStatus, a
     [
       order.customer_id,
       `Đơn hàng ${order.order_code} đã bị hủy`,
-      `Đơn hàng ${order.order_code} đã bị hủy. Lý do: ${cancelReason}`,
+      actorId
+        ? `Đơn hàng ${order.order_code} đã bị quản trị viên hủy. Lý do: ${cancelReason}`
+        : `Đơn hàng ${order.order_code} đã bị hủy. Lý do: ${cancelReason}`,
     ],
   );
   const [restaurantRows] = await connection.query(
@@ -238,6 +240,7 @@ export async function reconcileInitiatedRefund(refundId, {
 
   const [[snapshot]] = await db.query(
     `SELECT pr.*, TIMESTAMPDIFF(SECOND, pr.last_reconciled_at, NOW()) AS seconds_since_reconcile,
+            TIMESTAMPDIFF(SECOND, NOW(), pr.next_reconcile_at) AS seconds_until_next,
             o.order_code, p.gateway_reference, p.gateway_txn_id,
             p.gateway_created_at, p.paid_at, p.created_at AS payment_created_at
      FROM payment_refunds pr
@@ -283,6 +286,21 @@ export async function reconcileInitiatedRefund(refundId, {
           }),
         };
       }
+    }
+    // Respect the scheduled backoff too: while next_reconcile_at is in the
+    // future (SQL TIMESTAMPDIFF, same clock reasoning as above), manual
+    // clicks report the scheduled retry time instead of calling early.
+    // Escalated rows have a NULL schedule and are refused above; manual
+    // resolution remains their escape hatch.
+    if (snapshot.next_reconcile_at && snapshot.seconds_until_next !== null
+      && snapshot.seconds_until_next !== undefined && Number(snapshot.seconds_until_next) > 0) {
+      return {
+        outcome: 'throttled',
+        retryAfterSeconds: Math.ceil(Number(snapshot.seconds_until_next)),
+        refund: minimalRefund(snapshot, {
+          reconcileAttempts: Number(snapshot.reconcile_attempts || 0),
+        }),
+      };
     }
   }
 
@@ -622,8 +640,8 @@ export async function manualResolveRefund(refundId, { resolution, reason, gatewa
  * rows are left for manual handling. One failing refund never stops the
  * rest of the batch.
  */
-export async function reconcileDueRefunds({ limit = 20, fetchFn = globalThis.fetch, config, pool: db = pool, now = new Date() } = {}) {
-  const summary = { checked: 0, succeeded: 0, failed: 0, stillPending: 0, escalated: 0, errors: [] };
+export async function reconcileDueRefunds({ limit = 20, deadlineMs, fetchFn = globalThis.fetch, config, pool: db = pool, now = new Date() } = {}) {
+  const summary = { checked: 0, succeeded: 0, failed: 0, stillPending: 0, escalated: 0, errors: [], truncated: false };
   const { ready, missing } = config ? { ready: true, missing: [] } : resolveRefundGatewayConfig();
   if (!ready) return { ...summary, notConfigured: true, missing };
 
@@ -638,7 +656,18 @@ export async function reconcileDueRefunds({ limit = 20, fetchFn = globalThis.fet
     [MAX_REFUND_RECONCILE_ATTEMPTS, safeLimit],
   );
 
+  // Optional wall-clock budget for worker ticks: stop STARTING new refunds
+  // once the deadline passes (an in-flight attempt always finishes and
+  // finalizes atomically). Bounded batch + per-call HTTP timeout already
+  // cap the worst case; this keeps a tick from overrunning its schedule.
+  const deadlineAt = deadlineMs === undefined || deadlineMs === null
+    ? null
+    : now.getTime() + Math.max(0, Number(deadlineMs) || 0);
   for (const row of rows) {
+    if (deadlineAt !== null && Date.now() > deadlineAt) {
+      summary.truncated = true;
+      break;
+    }
     summary.checked += 1;
     try {
       const result = await reconcileInitiatedRefund(row.id, {

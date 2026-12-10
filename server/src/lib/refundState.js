@@ -31,7 +31,8 @@ export function classifyRefundGatewayResult({ httpOk, signatureValid, response =
 /**
  * Classify a signed VNPay QueryDR inquiry about a refund stuck in `initiated`.
  * Only three outcomes are safe:
- * - signed `00`/`00`: the gateway confirms the refund completed -> succeeded.
+ * - signed `00`/`00` with refund transaction type `'02'`: the gateway
+ *   confirms the refund completed -> succeeded.
  * - signed `00`/`01`: the gateway is still processing -> stays initiated.
  * - signed `00`/`02`: the gateway confirms this transaction failed ->
  *   failed, and a fresh refund attempt may be made cleanly.
@@ -51,6 +52,16 @@ export function classifyQueryDrGatewayResult({ httpOk, signatureValid, response 
   }
 
   if (response.vnp_ResponseCode === '00' && response.vnp_TransactionStatus === '00') {
+    // QueryDR is asked about the original payment reference, so a `00`
+    // answer could describe the payment itself. Only a refund-type
+    // transaction (`vnp_TransactionType: '02'`, the same value refund
+    // requests carry — see buildRefundPayload) confirms the REFUND
+    // completed. Any other/absent type fails closed to initiated.
+    if (response.vnp_TransactionType !== '02') {
+      return pending(
+        'Phản hồi QueryDR không xác nhận đây là giao dịch hoàn tiền. Giữ trạng thái chờ đối soát để tránh hủy đơn nhầm.',
+      );
+    }
     return {
       status: 'succeeded',
       transactionNo: response.vnp_TransactionNo || null,
